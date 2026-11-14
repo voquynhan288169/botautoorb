@@ -185,11 +185,12 @@ async function sendIntroMenu(interaction) {
     const botAvatar = bot.user.displayAvatarURL({ dynamic: true });
     const botName = bot.user.username;
 
+    // Phục hồi lại tiêu đề UI chuẩn từ file cũ của bạn
     const introEmbed = new EmbedBuilder()
         .setColor('#5865F2')
         .setAuthor({ name: `Thực thi bởi: ${userName}`, iconURL: userAvatar })
         .setThumbnail(botAvatar)
-        .setTitle(`🛡️ HỆ THỐNG ${botName.toUpperCase()} - TRUNG TÂM XÁC THỰC`)
+        .setTitle(`🛡️ HỆ THỐNG NOLE DEV MRS || AUTO ORB QUEST - TRUNG TÂM XÁC THỰC`)
         .setDescription(
             `Chào mừng bạn đến với hệ thống tự động hóa **Discord Quest Automation**!\n\n` +
             `👤 **Thông tin nhà phát triển:**\n` +
