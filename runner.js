@@ -20,7 +20,7 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
         const rawQuests = response.data.quests || response.data || [];
         const now = Date.now();
 
-        // Lọc danh sách Quest khả dụng linh hoạt (không loại bỏ các cấu trúc task mới)
+        // Lọc danh sách Quest khả dụng linh hoạt, chấp nhận mọi cấu trúc task mới
         const quests = rawQuests.map(x => ({
             id: x.id,
             config: x.config,

@@ -368,7 +368,7 @@ function stopQrSession(userId, interaction, msg) {
     if (interaction && msg) interaction.editReply({ content: msg, embeds: [], files: [], components: [] }).catch(() => {});
 }
 
-// Hàm chuẩn hóa bóc tách dữ liệu từ /quests/@me
+// Hàm chuẩn hóa bóc tách dữ liệu từ /quests/@me cực kỳ an toàn
 function parseQuestItems(allQuests, now) {
     const validQuests = [];
     for (let x of allQuests) {
