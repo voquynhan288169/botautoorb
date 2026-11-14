@@ -1,3 +1,17 @@
+// --- ĐOẠN CODE BỔ SUNG ĐỂ CHẠY TRÊN RENDER ---
+const express = require('express');
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.get('/', (req, res) => {
+  res.send('⚡ Auto Quest Bot is running smoothly on Render!');
+});
+
+app.listen(PORT, () => {
+  console.log(`[System] Web Server mồi đang hoạt động tại cổng ${PORT}`);
+});
+// ---------------------------------------------
+
 // index.js - Discord Bot Controller (Full Integrated & 100% Working)
 const { 
     Client, 
@@ -31,6 +45,9 @@ const qrSessions = new Map();
 const userStates = new Map();   
 const userTokens = new Map();   
 
+// Danh sách các loại Task thực tế mà hệ thống automation hỗ trợ
+const SUPPORTED_TASK_TYPES = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+
 // Nạp sẵn các token đã lưu từ trước trong config.js vào bộ nhớ
 if (config.USER_TOKENS) {
     for (const [uid, tokenVal] of Object.entries(config.USER_TOKENS)) {
@@ -57,7 +74,7 @@ function createUserApi(userId) {
     const token = userTokens.get(userId) || config.USER_DISCORD_TOKEN;
     if (!token) return null;
     return axios.create({
-        baseURL: 'https://discord.com/api/v10',
+        baseURL: 'https://discord.com/api/v9',
         headers: {
             'Authorization': token,
             'Content-Type': 'application/json',
@@ -441,12 +458,17 @@ bot.on('interactionCreate', async (interaction) => {
                     if (!configData) continue;
                     const isCompleted = x.user_status?.completed_at != null;
                     const isEnrolled = x.user_status?.enrolled_at != null;
-                    const notExpired = new Date(configData.expires_at || configData.expiresAt).getTime() > now;
+                    
+                    const expTime = configData.expires_at || configData.expiresAt;
+                    const notExpired = !expTime || new Date(expTime).getTime() > now;
 
                     if (!isCompleted && notExpired) {
                         if (!isEnrolled) {
                             try {
-                                await api.post(`/quests/${x.id}/enroll`, {});
+                                await api.post(`/quests/${x.id}/enroll`, {
+                                    location: 11,
+                                    is_targeted: false
+                                });
                                 enrolledCount++;
                             } catch (err) {}
                         }
@@ -455,7 +477,7 @@ bot.on('interactionCreate', async (interaction) => {
                         const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
                         const tasksMap = taskConfig?.tasks || {};
                         
-                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
+                        let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
                         if (taskConfig?.video_id || configData?.video_id) {
                             taskName = "WATCH_VIDEO";
                         }
@@ -507,14 +529,16 @@ bot.on('interactionCreate', async (interaction) => {
                     const configData = x.config;
                     if (!configData) continue;
                     const isCompleted = x.user_status?.completed_at != null;
-                    const notExpired = new Date(configData.expires_at || configData.expiresAt).getTime() > now;
+                    
+                    const expTime = configData.expires_at || configData.expiresAt;
+                    const notExpired = !expTime || new Date(expTime).getTime() > now;
 
                     if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
                         const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
                         const tasksMap = taskConfig?.tasks || {};
                         
-                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
+                        let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
                         if (taskConfig?.video_id || configData?.video_id) {
                             taskName = "WATCH_VIDEO";
                         }
@@ -646,14 +670,16 @@ bot.on('interactionCreate', async (interaction) => {
                     const configData = x.config;
                     if (!configData) continue;
                     const isCompleted = x.user_status?.completed_at != null;
-                    const notExpired = new Date(configData.expires_at || configData.expiresAt).getTime() > now;
+                    
+                    const expTime = configData.expires_at || configData.expiresAt;
+                    const notExpired = !expTime || new Date(expTime).getTime() > now;
                     
                     if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
                         const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
                         const tasksMap = taskConfig?.tasks || {};
                         
-                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
+                        let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
                         if (taskConfig?.video_id || configData?.video_id) {
                             taskName = "WATCH_VIDEO";
                         }
@@ -685,4 +711,4 @@ bot.on('interactionCreate', async (interaction) => {
 });
 
 bot.once('ready', () => console.log(`Bot online: ${bot.user.tag}`));
-bot.login(config.BOT_TOKEN);
+bot.login(process.env.BOT_TOKEN || config.BOT_TOKEN);
