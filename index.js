@@ -12,7 +12,7 @@ app.listen(PORT, () => {
 });
 // ---------------------------------------------
 
-// index.js - Discord Bot Controller (Full Integrated & 100% Working)
+// index.js - Discord Bot Controller (Full Integrated & 32 Regions UI Support)
 const { 
     Client, 
     GatewayIntentBits, 
@@ -56,9 +56,8 @@ const userTokens = new Map();
 
 const SUPPORTED_TASK_TYPES = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
 
-// Cấu hình dữ liệu 32 Quốc gia & Locale chuẩn thực tế của Discord
+// Cấu hình 32 quốc gia & cờ, tên, Locale chuẩn thực tế của Discord
 const REGIONS_DATA = {
-    // Nhóm 1: Châu Á - Châu Mỹ - Châu Úc
     VN: { name: 'Vietnam (Việt Nam)', locale: 'vi', flag: '🇻🇳', group: 1 },
     US: { name: 'United States (Hoa Kỳ)', locale: 'en-US', flag: '🇺🇸', group: 1 },
     CA: { name: 'Canada (Canada)', locale: 'en-US', flag: '🇨🇦', group: 1 },
@@ -73,7 +72,6 @@ const REGIONS_DATA = {
     CN: { name: 'China (Trung Quốc)', locale: 'zh-CN', flag: '🇨🇳', group: 1 },
     SG: { name: 'Singapore (Singapore)', locale: 'en-GB', flag: '🇸🇬', group: 1 },
 
-    // Nhóm 2: Châu Âu
     GB: { name: 'United Kingdom (Vương quốc Anh)', locale: 'en-GB', flag: '🇬🇧', group: 2 },
     DE: { name: 'Germany (Đức)', locale: 'de', flag: '🇩🇪', group: 2 },
     FR: { name: 'France (Pháp)', locale: 'fr', flag: '🇫🇷', group: 2 },
@@ -168,7 +166,9 @@ function buildDashboardEmbed(state) {
     const timeStr = `${mins}m ${secs < 10 ? '0' + secs : secs}s`;
     const etaStr = state.isRunning ? calculateEstimatedTime(state.quests) : "Đã tạm dừng";
 
+    // Lấy thông tin cờ và tên vùng hiển thị lên UI Dashboard
     const regionInfo = REGIONS_DATA[state.region] || REGIONS_DATA.VN;
+    const regionDisplay = `${regionInfo.flag} **${regionInfo.name}** (\`${state.region}\`)`;
 
     const statusTitle = state.isRunning 
         ? `⚡ BẢNG ĐIỀU KHIỂN AUTO QUEST` 
@@ -193,7 +193,8 @@ function buildDashboardEmbed(state) {
         .setColor(state.isRunning ? '#57F287' : '#ED4245')
         .setTitle(statusTitle)
         .setDescription(
-            `👤 **Tài khoản:** \`@${state.username || 'N/A'}\` | 🌍 **Vùng:** ${regionInfo.flag} \`${state.region}\`\n` +
+            `👤 **Tài khoản:** \`@${state.username || 'N/A'}\`\n` +
+            `🌍 **Khu vực cày:** ${regionDisplay}\n` +
             `🎯 **Tiến độ tổng:** \`${completedCount}/${totalQuests}\` (\`${overallPercent}%\`)\n` +
             `⏱️ **Đã chạy:** \`${timeStr}\` | 🏁 **Dự kiến:** \`${etaStr}\`\n` +
             `💎 **Orbs tích lũy:** \`+${state.totalOrbs || 0}\` Orbs\n` +
@@ -234,10 +235,6 @@ function buildDashboardButtons(isRunning) {
             .setStyle(ButtonStyle.Secondary)
     );
 }
-
-// ============================================================
-// PHẦN GIAO DIỆN UI ĐĂNG NHẬP & XÁC THỰC (INTRO, MODAL, QR, GUIDE)
-// ============================================================
 
 async function sendIntroMenu(interaction) {
     const userAvatar = interaction.user.displayAvatarURL({ dynamic: true });
@@ -460,7 +457,6 @@ function stopQrSession(userId, interaction, msg) {
     if (interaction && msg) interaction.editReply({ content: msg, embeds: [], files: [], components: [] }).catch(() => {});
 }
 
-// Tạo giao diện 2 Select Menu cho đủ 32 Quốc gia
 function buildRegionMenuRows(currentRegion) {
     const group1Options = Object.entries(REGIONS_DATA)
         .filter(([_, info]) => info.group === 1)
@@ -627,7 +623,6 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    // Đã fix cú pháp an toàn tránh lỗi Unexpected token '||'
                     const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
