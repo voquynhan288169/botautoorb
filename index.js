@@ -90,16 +90,20 @@ function makeProgressBar(percent, length = 10) {
     return '🟩'.repeat(filled) + '⬛'.repeat(empty);
 }
 
+// Cải tiến hàm tính thời gian dự kiến cho cơ chế SONG SONG (lấy max thời gian còn lại của các quest chưa xong)
 function calculateEstimatedTime(quests) {
-    let remainingSeconds = 0;
+    let maxRemainingSeconds = 0;
     for (const q of quests) {
         if (!q.isCompleted) {
-            remainingSeconds += Math.max(0, q.target - q.current);
+            const remaining = Math.max(0, q.target - q.current);
+            if (remaining > maxRemainingSeconds) {
+                maxRemainingSeconds = remaining;
+            }
         }
     }
-    if (remainingSeconds === 0) return "Hoàn tất!";
-    const mins = Math.floor(remainingSeconds / 60);
-    const secs = remainingSeconds % 60;
+    if (maxRemainingSeconds === 0) return "Hoàn tất!";
+    const mins = Math.floor(maxRemainingSeconds / 60);
+    const secs = maxRemainingSeconds % 60;
     return `${mins}m ${secs < 10 ? '0' + secs : secs}s`;
 }
 
