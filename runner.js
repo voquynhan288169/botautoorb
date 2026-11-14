@@ -48,7 +48,8 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             const expTime = x.config.expires_at || x.config.expiresAt;
             const notExpired = !expTime || new Date(expTime).getTime() > now;
             
-            const taskConfig = x.config.taskConfig ?? x.config.taskConfigV2 ?? x.config.task_config ?? x.config.task_config_v2 || {};
+            // Đã bọc ngoặc đơn để tránh lỗi cú pháp Unexpected token '||' trên Node.js v20+
+            const taskConfig = (x.config.taskConfig || x.config.taskConfigV2 || x.config.task_config || x.config.task_config_v2) || {};
             const tasks = taskConfig?.tasks || {};
             const hasValidTask = supportedTasks.some(y => tasks[y] != null) || taskConfig?.video_id || x.config?.video_id || Object.keys(tasks).length > 0;
 
@@ -66,7 +67,7 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
         }
 
         for (const q of quests) {
-            const taskConfig = q.config.taskConfig ?? q.config.taskConfigV2 ?? q.config.task_config ?? q.config.task_config_v2 ?? {};
+            const taskConfig = (q.config.taskConfig || q.config.taskConfigV2 || q.config.task_config || q.config.task_config_v2) || {};
             const tasksMap = taskConfig?.tasks || {};
             
             let taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0];
@@ -129,7 +130,7 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
 
             userState.logs.push(`[${getTime()}] 🎬 [START] Bắt đầu: ${questName} (${taskName})`);
 
-            // 1. LUỒNG XỬ LÝ VIDEO CHUẨN XÁC (Không bị ghi đè lỗi từ serverVal ở những giây đầu)
+            // 1. LUỒNG XỬ LÝ VIDEO
             if (taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE" || taskName.includes("VIDEO")) {
                 const speed = 7;
                 let completed = false;
@@ -139,7 +140,6 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                     await new Promise(resolve => setTimeout(resolve, remaining * 1000));
                     if (!userState.isRunning) break;
 
-                    // Tự tính mốc timestamp mượt mà chuẩn theo code Console mẫu
                     const timestamp = secondsDone + speed;
                     secondsDone = Math.min(secondsNeeded, timestamp);
 
@@ -163,7 +163,7 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                     }).catch(() => {});
                 }
 
-            // 2. LUỒNG XỬ LÝ GAME / STREAM / ACTIVITY (HEARTBEAT)
+            // 2. LUỒNG XỬ LÝ GAME / STREAM
             } else {
                 const streamKey = `call:0:1`;
 

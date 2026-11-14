@@ -23,6 +23,7 @@ const {
     ModalBuilder,
     TextInputBuilder,
     TextInputStyle,
+    StringSelectMenuBuilder,
     InteractionType,
     AttachmentBuilder
 } = require('discord.js');
@@ -42,7 +43,6 @@ try {
     console.log('[System] Bỏ qua module deploy-commands (chỉ lưu token trong phiên chạy).');
 }
 
-
 const bot = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -54,10 +54,47 @@ const qrSessions = new Map();
 const userStates = new Map();   
 const userTokens = new Map();   
 
-// Danh sách các loại Task thực tế mà hệ thống automation hỗ trợ
 const SUPPORTED_TASK_TYPES = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
 
-// Nạp sẵn các token đã lưu từ trước trong config.js vào bộ nhớ
+// Cấu hình dữ liệu 32 Quốc gia & Locale chuẩn thực tế của Discord
+const REGIONS_DATA = {
+    // Nhóm 1: Châu Á - Châu Mỹ - Châu Úc
+    VN: { name: 'Vietnam (Việt Nam)', locale: 'vi', flag: '🇻🇳', group: 1 },
+    US: { name: 'United States (Hoa Kỳ)', locale: 'en-US', flag: '🇺🇸', group: 1 },
+    CA: { name: 'Canada (Canada)', locale: 'en-US', flag: '🇨🇦', group: 1 },
+    BR: { name: 'Brazil (Brazil)', locale: 'pt-BR', flag: '🇧🇷', group: 1 },
+    JP: { name: 'Japan (Nhật Bản)', locale: 'ja', flag: '🇯🇵', group: 1 },
+    KR: { name: 'South Korea (Hàn Quốc)', locale: 'ko', flag: '🇰🇷', group: 1 },
+    AU: { name: 'Australia (Úc)', locale: 'en-GB', flag: '🇦🇺', group: 1 },
+    MX: { name: 'Mexico (Mexico)', locale: 'es-419', flag: '🇲🇽', group: 1 },
+    IN: { name: 'India (Ấn Độ)', locale: 'hi', flag: '🇮🇳', group: 1 },
+    NZ: { name: 'New Zealand (New Zealand)', locale: 'en-GB', flag: '🇳🇿', group: 1 },
+    HK: { name: 'Hong Kong (Hồng Kông)', locale: 'zh-TW', flag: '🇭🇰', group: 1 },
+    CN: { name: 'China (Trung Quốc)', locale: 'zh-CN', flag: '🇨🇳', group: 1 },
+    SG: { name: 'Singapore (Singapore)', locale: 'en-GB', flag: '🇸🇬', group: 1 },
+
+    // Nhóm 2: Châu Âu
+    GB: { name: 'United Kingdom (Vương quốc Anh)', locale: 'en-GB', flag: '🇬🇧', group: 2 },
+    DE: { name: 'Germany (Đức)', locale: 'de', flag: '🇩🇪', group: 2 },
+    FR: { name: 'France (Pháp)', locale: 'fr', flag: '🇫🇷', group: 2 },
+    ES: { name: 'Spain (Tây Ban Nha)', locale: 'es-ES', flag: '🇪🇸', group: 2 },
+    IT: { name: 'Italy (Ý)', locale: 'it', flag: '🇮🇹', group: 2 },
+    NL: { name: 'Netherlands (Hà Lan)', locale: 'nl', flag: '🇳🇱', group: 2 },
+    SE: { name: 'Sweden (Thụy Điển)', locale: 'sv-SE', flag: '🇸🇪', group: 2 },
+    NO: { name: 'Norway (Na Uy)', locale: 'no', flag: '🇳🇴', group: 2 },
+    FI: { name: 'Finland (Phần Lan)', locale: 'fi', flag: '🇫🇮', group: 2 },
+    PL: { name: 'Poland (Ba Lan)', locale: 'pl', flag: '🇵🇱', group: 2 },
+    CZ: { name: 'Czechia (Cộng hòa Séc)', locale: 'cs', flag: '🇨🇿', group: 2 },
+    HU: { name: 'Hungary (Hungary)', locale: 'hu', flag: '🇭🇺', group: 2 },
+    AT: { name: 'Austria (Áo)', locale: 'de', flag: '🇦🇹', group: 2 },
+    CH: { name: 'Switzerland (Thụy Sĩ)', locale: 'de', flag: '🇨🇭', group: 2 },
+    BE: { name: 'Belgium (Bỉ)', locale: 'fr', flag: '🇧🇪', group: 2 },
+    PT: { name: 'Portugal (Bồ Đào Nha)', locale: 'pt-BR', flag: '🇵🇹', group: 2 },
+    IE: { name: 'Ireland (Ireland)', locale: 'en-GB', flag: '🇮🇪', group: 2 },
+    DK: { name: 'Denmark (Đan Mạch)', locale: 'da', flag: '🇩🇰', group: 2 },
+    SK: { name: 'Slovakia (Slovakia)', locale: 'cs', flag: '🇸🇰', group: 2 }
+};
+
 if (config.USER_TOKENS) {
     for (const [uid, tokenVal] of Object.entries(config.USER_TOKENS)) {
         userTokens.set(uid, tokenVal);
@@ -70,6 +107,7 @@ function getUserState(userId) {
             isRunning: false,
             username: 'N/A',
             avatarUrl: null,
+            region: 'VN',
             startTime: Date.now(),
             quests: [],
             logs: [],
@@ -82,13 +120,17 @@ function getUserState(userId) {
 function createUserApi(userId) {
     const token = userTokens.get(userId) || config.USER_DISCORD_TOKEN;
     if (!token) return null;
+
+    const state = getUserState(userId);
+    const regionInfo = REGIONS_DATA[state.region] || REGIONS_DATA.VN;
+
     return axios.create({
         baseURL: 'https://discord.com/api/v9',
         headers: {
             'Authorization': token,
             'Content-Type': 'application/json',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Discord/1.0.9168 Chrome/128.0.6613.186 Electron/32.2.7 Safari/537.36',
-            'X-Discord-Locale': 'vi'
+            'X-Discord-Locale': regionInfo.locale
         }
     });
 }
@@ -99,7 +141,6 @@ function makeProgressBar(percent, length = 10) {
     return '🟩'.repeat(filled) + '⬛'.repeat(empty);
 }
 
-// Cải tiến hàm tính thời gian dự kiến cho cơ chế SONG SONG (lấy max thời gian còn lại)
 function calculateEstimatedTime(quests) {
     let maxRemainingSeconds = 0;
     for (const q of quests) {
@@ -127,6 +168,8 @@ function buildDashboardEmbed(state) {
     const timeStr = `${mins}m ${secs < 10 ? '0' + secs : secs}s`;
     const etaStr = state.isRunning ? calculateEstimatedTime(state.quests) : "Đã tạm dừng";
 
+    const regionInfo = REGIONS_DATA[state.region] || REGIONS_DATA.VN;
+
     const statusTitle = state.isRunning 
         ? `⚡ BẢNG ĐIỀU KHIỂN AUTO QUEST` 
         : `⏸️ BẢNG ĐIỀU KHIỂN - TẠM DỪNG`;
@@ -150,7 +193,7 @@ function buildDashboardEmbed(state) {
         .setColor(state.isRunning ? '#57F287' : '#ED4245')
         .setTitle(statusTitle)
         .setDescription(
-            `👤 **Tài khoản:** \`@${state.username || 'N/A'}\`\n` +
+            `👤 **Tài khoản:** \`@${state.username || 'N/A'}\` | 🌍 **Vùng:** ${regionInfo.flag} \`${state.region}\`\n` +
             `🎯 **Tiến độ tổng:** \`${completedCount}/${totalQuests}\` (\`${overallPercent}%\`)\n` +
             `⏱️ **Đã chạy:** \`${timeStr}\` | 🏁 **Dự kiến:** \`${etaStr}\`\n` +
             `💎 **Orbs tích lũy:** \`+${state.totalOrbs || 0}\` Orbs\n` +
@@ -200,7 +243,6 @@ async function sendIntroMenu(interaction) {
     const userAvatar = interaction.user.displayAvatarURL({ dynamic: true });
     const userName = interaction.user.username;
     const botAvatar = bot.user.displayAvatarURL({ dynamic: true });
-    const botName = bot.user.username;
 
     const introEmbed = new EmbedBuilder()
         .setColor('#5865F2')
@@ -217,7 +259,7 @@ async function sendIntroMenu(interaction) {
         .addFields(
             { name: '🔑 Nhập Token', value: 'Nhập trực tiếp User Token của bạn để bắt đầu.', inline: false },
             { name: '📱 Quét mã QR', value: 'Xác thực an toàn qua ứng dụng Discord Mobile.', inline: false },
-            { name: '📖 Hướng dẫn', value: 'Xem cú pháp lấy User Token chuẩn xác nhất.', inline: false }
+            { name: '🌍 Chuyển vùng VPN', value: 'Dùng lệnh `/setregion` để chọn quốc gia cày Quest độc quyền.', inline: false }
         )
         .setFooter({ text: 'Hệ thống tự động hóa an toàn • Auto Quest Engine' });
 
@@ -418,6 +460,43 @@ function stopQrSession(userId, interaction, msg) {
     if (interaction && msg) interaction.editReply({ content: msg, embeds: [], files: [], components: [] }).catch(() => {});
 }
 
+// Tạo giao diện 2 Select Menu cho đủ 32 Quốc gia
+function buildRegionMenuRows(currentRegion) {
+    const group1Options = Object.entries(REGIONS_DATA)
+        .filter(([_, info]) => info.group === 1)
+        .map(([code, info]) => ({
+            label: `${code} - ${info.name}`,
+            value: code,
+            emoji: info.flag,
+            default: code === currentRegion
+        }));
+
+    const group2Options = Object.entries(REGIONS_DATA)
+        .filter(([_, info]) => info.group === 2)
+        .map(([code, info]) => ({
+            label: `${code} - ${info.name}`,
+            value: code,
+            emoji: info.flag,
+            default: code === currentRegion
+        }));
+
+    const row1 = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId('select_region_g1')
+            .setPlaceholder('🌏 Chọn vùng: Châu Á / Châu Mỹ / Châu Úc')
+            .addOptions(group1Options)
+    );
+
+    const row2 = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId('select_region_g2')
+            .setPlaceholder('🇪🇺 Chọn vùng: Châu Âu')
+            .addOptions(group2Options)
+    );
+
+    return [row1, row2];
+}
+
 bot.on('interactionCreate', async (interaction) => {
     const userId = interaction.user.id;
     const state = getUserState(userId);
@@ -441,7 +520,31 @@ bot.on('interactionCreate', async (interaction) => {
                 new ButtonBuilder().setCustomId('btn_login_token').setLabel('Nhập Token Ngay').setEmoji('🔑').setStyle(ButtonStyle.Primary)
             );
             await interaction.reply({ embeds: [loginEmbed], components: [row], flags: 64 });
-        } 
+        }
+
+        // LỆNH /SETREGION
+        else if (interaction.commandName === 'setregion') {
+            const curInfo = REGIONS_DATA[state.region] || REGIONS_DATA.VN;
+            const regionEmbed = new EmbedBuilder()
+                .setColor('#5865F2')
+                .setAuthor({ name: `Cấu hình bởi: ${userName}`, iconURL: userAvatar })
+                .setTitle('🌍 TRUNG TÂM CHUYỂN VÙNG CÀY QUEST (32 QUỐC GIA)')
+                .setDescription(
+                    `Vùng hiện tại của bạn: ${curInfo.flag} **${state.region} - ${curInfo.name}** (Locale: \`${curInfo.locale}\`)\n\n` +
+                    `📌 **Quy trình cày Quest chuyển vùng chuẩn xác:**\n` +
+                    `1️⃣ Bật **Urban VPN** sang quốc gia muốn cày.\n` +
+                    `2️⃣ Mở trình duyệt Web Discord -> F5 tải lại trang để Quest vùng đó xuất hiện.\n` +
+                    `3️⃣ Chọn đúng quốc gia ở **2 danh sách bên dưới** để bot đồng bộ Locale.\n` +
+                    `4️⃣ Nhập Token mới (qua \`/login\`) rồi bấm \`/nhanquest\` hoặc \`/start\`!`
+                )
+                .setFooter({ text: 'Hỗ trợ đầy đủ 32 khu vực toàn cầu • Auto Quest Engine' });
+
+            await interaction.reply({
+                embeds: [regionEmbed],
+                components: buildRegionMenuRows(state.region),
+                flags: 64
+            });
+        }
         
         // LỆNH /CHECK
         else if (interaction.commandName === 'check') {
@@ -476,11 +579,12 @@ bot.on('interactionCreate', async (interaction) => {
                     }
                 }
 
+                const curInfo = REGIONS_DATA[state.region] || REGIONS_DATA.VN;
                 const checkEmbed = new EmbedBuilder()
                     .setColor('#5865F2')
                     .setAuthor({ name: `Kiểm tra bởi: ${userName}`, iconURL: userAvatar })
                     .setThumbnail(userAvatar)
-                    .setTitle(`📊 TRẠNG THÁI NHIỆM VỤ - @${pUsername}`)
+                    .setTitle(`📊 TRẠNG THÁI NHIỆM VỤ - @${pUsername} (${curInfo.flag} ${state.region})`)
                     .setDescription('Tổng quan trạng thái các Quest hiện có trên tài khoản của bạn:')
                     .addFields(
                         { name: `📥 Đã nhận / Đang làm (${enrolledList.length})`, value: enrolledList.length > 0 ? enrolledList.join('\n') : '_Không có_', inline: false },
@@ -523,10 +627,10 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
+                    // Đã fix cú pháp an toàn tránh lỗi Unexpected token '||'
+                    const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
-                    // Nhận diện linh hoạt task được hỗ trợ hoặc có chứa video_id
                     let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
                     if (!taskName) {
                         const firstKey = Object.keys(tasksMap)[0];
@@ -569,7 +673,7 @@ bot.on('interactionCreate', async (interaction) => {
                     }
                 }
 
-                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 📥 [NhanQuest] Đã tự động nhận ${enrolledCount} quest mới và quét tổng cộng ${state.quests.length} nhiệm vụ.`);
+                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 📥 [NhanQuest - ${state.region}] Nhận ${enrolledCount} quest mới & quét ${state.quests.length} nhiệm vụ.`);
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
@@ -604,10 +708,9 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
+                    const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
-                    // Nhận diện linh hoạt task được hỗ trợ hoặc có chứa video_id
                     let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
                     if (!taskName) {
                         const firstKey = Object.keys(tasksMap)[0];
@@ -640,7 +743,7 @@ bot.on('interactionCreate', async (interaction) => {
                     }
                 }
 
-                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 🔍 [ScanQuest] Đã quét thành công ${state.quests.length} nhiệm vụ.`);
+                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 🔍 [ScanQuest - ${state.region}] Đã quét thành công ${state.quests.length} nhiệm vụ.`);
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
@@ -685,7 +788,37 @@ bot.on('interactionCreate', async (interaction) => {
             const msg = await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(true)] });
             startRunner(api, msg, buildDashboardEmbed, buildDashboardButtons, state, interaction.user);
         }
-    } else if (interaction.type === InteractionType.ModalSubmit && interaction.customId === 'modal_login') {
+    } 
+    
+    // XỬ LÝ CHỌN QUỐC GIA TỪ SELECT MENU (/setregion)
+    else if (interaction.isStringSelectMenu()) {
+        if (interaction.customId === 'select_region_g1' || interaction.customId === 'select_region_g2') {
+            const selectedCode = interaction.values[0];
+            state.region = selectedCode;
+            const info = REGIONS_DATA[selectedCode] || REGIONS_DATA.VN;
+
+            const updatedEmbed = new EmbedBuilder()
+                .setColor('#57F287')
+                .setAuthor({ name: `Cấu hình bởi: ${userName}`, iconURL: userAvatar })
+                .setTitle(`✅ ĐÃ CHUYỂN VÙNG SANG ${info.flag} ${selectedCode} - ${info.name.toUpperCase()}`)
+                .setDescription(
+                    `Hệ thống đã đồng bộ ngôn ngữ API sang **\`${info.locale}\`**.\n\n` +
+                    `👉 **Bước tiếp theo:**\n` +
+                    `1. Đảm bảo **Urban VPN** của bạn đang bật tại **${info.name}**.\n` +
+                    `2. Nhập Token mới bằng lệnh \`/login\`.\n` +
+                    `3. Dùng lệnh \`/nhanquest\` hoặc \`/start\` để bắt đầu cày Quest vùng **${selectedCode}**!`
+                )
+                .setFooter({ text: `Vùng đang kích hoạt: ${selectedCode} (${info.locale})` })
+                .setTimestamp();
+
+            await interaction.update({
+                embeds: [updatedEmbed],
+                components: buildRegionMenuRows(selectedCode)
+            });
+        }
+    }
+
+    else if (interaction.type === InteractionType.ModalSubmit && interaction.customId === 'modal_login') {
         await interaction.deferReply({ flags: 64 });
         const inputToken = interaction.fields.getTextInputValue('token_input').trim();
         userTokens.set(userId, inputToken);
@@ -756,7 +889,7 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
+                    const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
                     let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
