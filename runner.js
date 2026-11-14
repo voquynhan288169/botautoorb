@@ -1,5 +1,5 @@
 // runner.js - Fixed Video Quest & Task Engine (100% Match Console Logic)
-const supportedTasks = ["WATCH_VIDEO", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY", "WATCH_VIDEO_ON_MOBILE"];
+const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
 
 function getTime() {
     return new Date().toLocaleTimeString('vi-VN', { hour12: false });
@@ -52,22 +52,19 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
         // Đưa vào danh sách Dashboard hiển thị
         for (const q of quests) {
             const taskConfig = q.config.taskConfig ?? q.config.taskConfigV2 ?? q.config.task_config ?? q.config.task_config_v2;
-            let taskName = supportedTasks.find(x => taskConfig?.tasks?.[x] != null);
+            const tasksMap = taskConfig?.tasks || {};
             
-            // Ép nhận diện chuẩn xác nếu là Quest Video
-            if (!taskName && (taskConfig?.video_id || q.config?.video_id || taskConfig?.tasks?.WATCH_VIDEO || taskConfig?.tasks?.WATCH_VIDEO_ON_MOBILE)) {
-                taskName = taskConfig?.tasks?.WATCH_VIDEO_ON_MOBILE ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
-            }
+            let taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "WATCH_VIDEO";
 
-            const taskData = taskConfig?.tasks?.[taskName] || {};
+            const taskData = tasksMap[taskName] || {};
             const qName = q.config.messages?.questName || q.config.messages?.quest_name || q.id;
-            const target = taskData.target || 300; // Mặc định video thường khoảng 300s
-            const current = q.userStatus?.progress?.[taskName]?.value || q.userStatus?.progress?.video_progress?.value || 0;
+            const target = taskData.target || taskConfig?.duration || 300; 
+            const current = q.userStatus?.progress?.[taskName]?.value ?? q.userStatus?.progress?.video_progress?.value ?? 0;
 
             userState.quests.push({
                 id: q.id,
                 name: qName,
-                taskName: taskName || "WATCH_VIDEO",
+                taskName: taskName,
                 target: target,
                 current: Math.floor(current),
                 percent: Math.min(100, Math.round((current / target) * 100)),
@@ -93,11 +90,23 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             const questObj = userState.quests.find(q => q.id === quest.id);
             if (!questObj) return doJob();
 
+            // Tự động gọi API Enroll nếu chưa bấm nhận nhiệm vụ (enrolledAt == null)
+            if (!quest.userStatus.enrolledAt) {
+                try {
+                    await userApi.post(`/quests/${quest.id}/enroll`, {});
+                    userState.logs.push(`[${getTime()}] 📥 [ENROLL] Đã tự động nhận Quest: ${questObj.name}`);
+                } catch (err) {
+                    userState.logs.push(`[${getTime()}] ⚠️ [ENROLL] Không thể nhận Quest ${questObj.name}: ${err.response?.data?.message || err.message}`);
+                }
+            }
+
             const questName = quest.config.messages?.questName || quest.config.messages?.quest_name || quest.id;
             const taskConfig = quest.config.taskConfig ?? quest.config.taskConfigV2 ?? quest.config.task_config ?? quest.config.task_config_v2;
+            const tasksMap = taskConfig?.tasks || {};
             let taskName = questObj.taskName;
-            const taskData = taskConfig?.tasks?.[taskName] || {};
-            const secondsNeeded = taskData.target || questObj.target;
+            const taskData = tasksMap[taskName] || {};
+            const secondsNeeded = taskData.target || taskConfig?.duration || questObj.target;
+            
             let secondsDone = quest.userStatus?.progress?.[taskName]?.value || quest.userStatus?.progress?.video_progress?.value || 0;
 
             userState.logs.push(`[${getTime()}] 🎬 [QUEST] Bắt đầu chạy: ${questName} (${taskName})`);
@@ -107,7 +116,7 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             // XỬ LÝ CHUẨN XÁC QUEST VIDEO
             // ==========================================
             if (taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE") {
-                const speed = 7; // Nhịp độ 7 giây mỗi bước
+                const speed = 7; 
                 let completed = false;
 
                 while (userState.isRunning && secondsDone < secondsNeeded) {
@@ -115,18 +124,22 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                     await new Promise(resolve => setTimeout(resolve, remaining * 1000));
                     if (!userState.isRunning) break;
 
-                    const timestamp = secondsDone + speed;
-                    const sendTimestamp = Math.min(secondsNeeded, timestamp + Math.random());
+                    secondsDone = Math.min(secondsNeeded, secondsDone + speed);
 
                     try {
                         const res = await userApi.post(`/quests/${quest.id}/video-progress`, {
-                            timestamp: sendTimestamp
-                        }).catch(err => ({ data: err.response?.data }));
+                            timestamp: secondsDone
+                        });
 
                         completed = (res.data?.completed_at || res.data?.completedAt) != null;
-                        secondsDone = Math.min(secondsNeeded, timestamp);
+                        
+                        const serverVal = res.data?.progress?.[taskName]?.value ?? res.data?.user_status?.progress?.[taskName]?.value ?? res.data?.progress?.video_progress?.value;
+                        if (serverVal !== undefined) {
+                            secondsDone = serverVal;
+                        }
                     } catch (e) {
-                        secondsDone = Math.min(secondsNeeded, timestamp);
+                        // Ghi log lỗi nhẹ nhàng vào dashboard để dễ theo dõi khi mạng lag
+                        userState.logs.push(`[${getTime()}] ⚠️ [VideoProgress] Lỗi mốc ${secondsDone}s: ${e.response?.data?.message || e.message}`);
                     }
 
                     questObj.current = Math.floor(secondsDone);

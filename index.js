@@ -70,12 +70,27 @@ function getUserState(userId) {
 function createUserApi(userId) {
     const token = userTokens.get(userId) || config.USER_DISCORD_TOKEN;
     if (!token) return null;
+    
+    // Tạo X-Super-Properties chuẩn giả lập Discord Desktop Client (Base64 JSON)
+    const superProps = Buffer.from(JSON.stringify({
+        os: "Windows",
+        browser: "Discord Client",
+        release_channel: "stable",
+        client_version: "1.0.9168",
+        os_version: "10.0.22631",
+        os_arch: "x64",
+        system_locale: "vi-VN",
+        client_build_number: 345123,
+        client_event_source: null
+    })).toString('base64');
+
     return axios.create({
         baseURL: 'https://discord.com/api/v10',
         headers: {
             'Authorization': token,
             'Content-Type': 'application/json',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Discord/1.0.9168 Chrome/128.0.6613.186 Electron/32.2.7 Safari/537.36',
+            'X-Super-Properties': superProps,
             'X-Discord-Locale': 'vi'
         }
     });
@@ -387,7 +402,6 @@ bot.on('interactionCreate', async (interaction) => {
             try {
                 const userRes = await api.get('/users/@me');
                 const pUsername = userRes.data.username || userRes.data.global_name || 'N/A';
-                const pAvatar = userRes.data.avatar ? `https://cdn.discordapp.com/avatars/${userRes.data.id}/${userRes.data.avatar}.png` : null;
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
@@ -469,13 +483,11 @@ bot.on('interactionCreate', async (interaction) => {
                         const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
                         const tasksMap = taskConfig?.tasks || {};
                         
-                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
-                        if (taskConfig?.video_id || configData?.video_id) {
-                            taskName = "WATCH_VIDEO";
-                        }
+                        const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+                        const taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "WATCH_VIDEO";
 
                         const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 900;
+                        const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
                         
                         state.quests.push({
@@ -528,13 +540,11 @@ bot.on('interactionCreate', async (interaction) => {
                         const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
                         const tasksMap = taskConfig?.tasks || {};
                         
-                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
-                        if (taskConfig?.video_id || configData?.video_id) {
-                            taskName = "WATCH_VIDEO";
-                        }
+                        const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+                        const taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "WATCH_VIDEO";
 
                         const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 900;
+                        const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
                         
                         state.quests.push({
@@ -667,13 +677,11 @@ bot.on('interactionCreate', async (interaction) => {
                         const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
                         const tasksMap = taskConfig?.tasks || {};
                         
-                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
-                        if (taskConfig?.video_id || configData?.video_id) {
-                            taskName = "WATCH_VIDEO";
-                        }
+                        const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+                        const taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "WATCH_VIDEO";
 
                         const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 900;
+                        const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
                         
                         state.quests.push({

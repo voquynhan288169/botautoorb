@@ -1,0 +1,31 @@
+============================================================
+CẨM NANG CẬP NHẬT CODE DISCORD BOT AN TOÀN (TỪ A-Z)
+============================================================
+
+1. CÚ PHÁP ĐỌC TOKEN BẢO MẬT (DÙNG CHO FILE INDEX.JS & DEPLOY-COMMANDS.JS)
+------------------------------------------------------------
+Thay vì dán thẳng Token vào file config, hãy sửa các dòng Login/Token thành đoạn code dưới đây. 
+Bot sẽ tự ưu tiên đọc Token ẩn trên Render, nếu không thấy mới đọc file config ở máy:
+
+• Trong file 'index.js' (Dòng cuối cùng):
+bot.login(process.env.BOT_TOKEN || config.BOT_TOKEN);
+
+• Trong file 'deploy-commands.js' và 'index.js':
+const token = process.env.BOT_TOKEN || config.BOT_TOKEN;
+không được thay đổi 2 dòng này vì nó liên quan đến render
+
+2. CÁC LỆNH GIT ĐẨY CODE LÊN GITHUB (CHẠY TẠI TERMINAL MÁY TÍNH)
+------------------------------------------------------------
+Mỗi khi sửa xong bất kỳ file nào trong dự án, gõ 3 lệnh này để lưu và đẩy lên mạng:
+
+git add .
+git commit -m "Update code bot an toan"
+git push origin main
+
+
+3. CƠ CHẾ TỰ ĐỘNG CỦA HỆ THỐNG
+------------------------------------------------------------
+• Khi bạn 'git push' thành công, Render sẽ tự động bắt được tín hiệu (Auto-Deploy).
+• Render sẽ tự chạy lệnh nạp Token ẩn, cập nhật Slash Command và bật Bot mới lên.
+• Bot cũ trên Discord vẫn hoạt động bình thường trong lúc Render đang tải bản mới, không bị mất kết nối giây nào.
+============================================================
