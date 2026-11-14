@@ -1,4 +1,4 @@
-// runner.js - Fixed Video Quest & Task Engine (100% Match Console Logic)
+// runner.js - Parallel Multi-Quest Engine (Cày đồng thời nhiều Quest cùng lúc)
 const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
 
 function getTime() {
@@ -33,11 +33,12 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             if (!x.config || !x.userStatus) return false;
             
             const notCompleted = x.userStatus.completedAt == null;
-            const notExpired = new Date(x.config.expires_at || x.config.expiresAt).getTime() > now;
+            const expTime = x.config.expires_at || x.config.expiresAt;
+            const notExpired = !expTime || new Date(expTime).getTime() > now;
             
             const taskConfig = x.config.taskConfig ?? x.config.taskConfigV2 ?? x.config.task_config ?? x.config.task_config_v2;
             const tasks = taskConfig?.tasks || {};
-            const hasValidTask = supportedTasks.some(y => tasks[y] != null) || taskConfig?.video_id || x.config?.video_id;
+            const hasValidTask = supportedTasks.some(y => tasks[y] != null);
 
             return notCompleted && notExpired && hasValidTask;
         });
@@ -49,11 +50,10 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             return;
         }
 
-        // Đưa vào danh sách Dashboard hiển thị
+        // Khởi tạo danh sách hiển thị trên Dashboard
         for (const q of quests) {
             const taskConfig = q.config.taskConfig ?? q.config.taskConfigV2 ?? q.config.task_config ?? q.config.task_config_v2;
             const tasksMap = taskConfig?.tasks || {};
-            
             let taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "WATCH_VIDEO";
 
             const taskData = tasksMap[taskName] || {};
@@ -74,49 +74,48 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             });
         }
 
+        userState.logs.push(`[${getTime()}] 🚀 [Parallel] Kích hoạt chạy đồng thời ${quests.length} nhiệm vụ!`);
         await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
 
-        // Vòng lặp thực thi từng quest
-        let index = 0;
-        const doJob = async () => {
-            if (!userState.isRunning || index >= quests.length) {
-                userState.isRunning = false;
-                userState.logs.push(`[${getTime()}] 🎉 [System] Toàn bộ chuỗi nhiệm vụ đã được xử lý xong!`);
-                await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(false)] }).catch(() => {});
-                return;
-            }
+        // Bộ đếm cập nhật giao diện Dashboard tập trung mỗi 5 giây (tránh spam edit tin nhắn)
+        const uiInterval = setInterval(() => {
+            if (!userState.isRunning) return;
+            dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
+        }, 5000);
 
-            const quest = quests[index++];
+        // Hàm xử lý độc lập cho từng Quest
+        const runSingleQuest = async (quest, idx) => {
+            // Giãn cách khởi động mỗi quest 2 giây để tránh đụng Rate Limit của Discord
+            await new Promise(resolve => setTimeout(resolve, idx * 2000));
+            if (!userState.isRunning) return;
+
             const questObj = userState.quests.find(q => q.id === quest.id);
-            if (!questObj) return doJob();
+            if (!questObj) return;
 
-            // Tự động gọi API Enroll nếu chưa bấm nhận nhiệm vụ (enrolledAt == null)
+            // Tự động Enroll nếu chưa nhận
             if (!quest.userStatus.enrolledAt) {
                 try {
-                    await userApi.post(`/quests/${quest.id}/enroll`, {});
-                    userState.logs.push(`[${getTime()}] 📥 [ENROLL] Đã tự động nhận Quest: ${questObj.name}`);
+                    await userApi.post(`/quests/${quest.id}/enroll`, {
+                        location: 11,
+                        is_targeted: false
+                    });
+                    userState.logs.push(`[${getTime()}] 📥 [ENROLL] Đã nhận: ${questObj.name}`);
                 } catch (err) {
-                    userState.logs.push(`[${getTime()}] ⚠️ [ENROLL] Không thể nhận Quest ${questObj.name}: ${err.response?.data?.message || err.message}`);
+                    const errCode = err.response?.status || '';
+                    userState.logs.push(`[${getTime()}] ⚠️ [ENROLL] Lỗi nhận ${questObj.name} (${errCode})`);
                 }
             }
 
-            const questName = quest.config.messages?.questName || quest.config.messages?.quest_name || quest.id;
-            const taskConfig = quest.config.taskConfig ?? quest.config.taskConfigV2 ?? quest.config.task_config ?? quest.config.task_config_v2;
-            const tasksMap = taskConfig?.tasks || {};
-            let taskName = questObj.taskName;
-            const taskData = tasksMap[taskName] || {};
-            const secondsNeeded = taskData.target || taskConfig?.duration || questObj.target;
-            
-            let secondsDone = quest.userStatus?.progress?.[taskName]?.value || quest.userStatus?.progress?.video_progress?.value || 0;
+            const questName = questObj.name;
+            const taskName = questObj.taskName;
+            const secondsNeeded = questObj.target;
+            let secondsDone = questObj.current;
 
-            userState.logs.push(`[${getTime()}] 🎬 [QUEST] Bắt đầu chạy: ${questName} (${taskName})`);
-            await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
+            userState.logs.push(`[${getTime()}] 🎬 [START] Bắt đầu: ${questName}`);
 
-            // ==========================================
-            // XỬ LÝ CHUẨN XÁC QUEST VIDEO
-            // ==========================================
+            // 1. LUỒNG XỬ LÝ VIDEO
             if (taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE") {
-                const speed = 7; 
+                const speed = 7;
                 let completed = false;
 
                 while (userState.isRunning && secondsDone < secondsNeeded) {
@@ -132,19 +131,14 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                         });
 
                         completed = (res.data?.completed_at || res.data?.completedAt) != null;
-                        
                         const serverVal = res.data?.progress?.[taskName]?.value ?? res.data?.user_status?.progress?.[taskName]?.value ?? res.data?.progress?.video_progress?.value;
                         if (serverVal !== undefined) {
                             secondsDone = serverVal;
                         }
-                    } catch (e) {
-                        // Ghi log lỗi nhẹ nhàng vào dashboard để dễ theo dõi khi mạng lag
-                        userState.logs.push(`[${getTime()}] ⚠️ [VideoProgress] Lỗi mốc ${secondsDone}s: ${e.response?.data?.message || e.message}`);
-                    }
+                    } catch (e) {}
 
                     questObj.current = Math.floor(secondsDone);
                     questObj.percent = Math.min(100, Math.round((secondsDone / secondsNeeded) * 100));
-                    await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
 
                     if (secondsDone >= secondsNeeded || completed) break;
                 }
@@ -155,18 +149,9 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                     }).catch(() => {});
                 }
 
-                questObj.isCompleted = true;
-                questObj.percent = 100;
-                userState.totalOrbs += 200;
-                userState.logs.push(`[${getTime()}] ✅ [SUCCESS] Hoàn thành video: ${questName}`);
-                await doJob();
-
-            // ==========================================
-            // XỬ LÝ HEARTBEAT (GAMES / ACTIVITY)
-            // ==========================================
+            // 2. LUỒNG XỬ LÝ GAME / STREAM / ACTIVITY (HEARTBEAT)
             } else {
-                const channelId = "0"; 
-                const streamKey = `call:${channelId}:1`;
+                const streamKey = `call:0:1`;
 
                 while (userState.isRunning && secondsDone < secondsNeeded) {
                     await new Promise(resolve => setTimeout(resolve, 15000));
@@ -176,9 +161,9 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                         const res = await userApi.post(`/quests/${quest.id}/heartbeat`, {
                             stream_key: streamKey,
                             terminal: false
-                        }).catch(err => ({ data: err.response?.data }));
+                        });
 
-                        const progress = res.data?.progress?.[taskName]?.value || res.data?.user_status?.progress?.[taskName]?.value;
+                        const progress = res.data?.progress?.[taskName]?.value ?? res.data?.user_status?.progress?.[taskName]?.value;
                         if (progress !== undefined) {
                             secondsDone = progress;
                         } else {
@@ -190,7 +175,6 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
 
                     questObj.current = Math.floor(secondsDone);
                     questObj.percent = Math.min(100, Math.round((secondsDone / secondsNeeded) * 100));
-                    await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
 
                     if (secondsDone >= secondsNeeded) {
                         await userApi.post(`/quests/${quest.id}/heartbeat`, {
@@ -200,16 +184,24 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
                         break;
                     }
                 }
+            }
 
+            if (userState.isRunning) {
                 questObj.isCompleted = true;
+                questObj.current = secondsNeeded;
                 questObj.percent = 100;
                 userState.totalOrbs += 200;
-                userState.logs.push(`[${getTime()}] ✅ [SUCCESS] Hoàn thành task: ${questName}`);
-                await doJob();
+                userState.logs.push(`[${getTime()}] ✅ [DONE] Hoàn thành: ${questName}`);
             }
         };
 
-        doJob();
+        // Chạy song song tất cả các Quest và chờ cho đến khi cái cuối cùng xong
+        await Promise.all(quests.map((q, idx) => runSingleQuest(q, idx)));
+
+        clearInterval(uiInterval);
+        userState.isRunning = false;
+        userState.logs.push(`[${getTime()}] 🎉 [System] Đã hoàn tất toàn bộ ${quests.length} nhiệm vụ!`);
+        await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(false)] }).catch(() => {});
 
     } catch (err) {
         userState.isRunning = false;
