@@ -1,18 +1,4 @@
-// --- ĐOẠN CODE BỔ SUNG ĐỂ CHẠY TRÊN RENDER ---
-const express = require('express');
-const app = express();
-const PORT = process.env.PORT || 3000;
-
-app.get('/', (req, res) => {
-  res.send('⚡ Auto Quest Bot is running smoothly on Render!');
-});
-
-app.listen(PORT, () => {
-  console.log(`[System] Web Server mồi đang hoạt động tại cổng ${PORT}`);
-});
-// ---------------------------------------------
-
-// index.js - Discord Bot Controller (Full Integrated & 100% Working)
+// index.js - Discord Bot Controller (Full Integrated with /check, /nhanquest & Token Persistence)
 const { 
     Client, 
     GatewayIntentBits, 
@@ -24,7 +10,10 @@ const {
     TextInputBuilder,
     TextInputStyle,
     InteractionType,
-    AttachmentBuilder
+    AttachmentBuilder,
+    REST,
+    Routes,
+    SlashCommandBuilder
 } = require('discord.js');
 const axios = require('axios');
 const QRCode = require('qrcode');
@@ -45,7 +34,7 @@ const qrSessions = new Map();
 const userStates = new Map();   
 const userTokens = new Map();   
 
-// Nạp sẵn các token đã lưu từ trước trong config.js vào bộ nhớ
+// Nạp sẵn các token đã lưu từ trước trong config.js (nếu có) vào bộ nhớ
 if (config.USER_TOKENS) {
     for (const [uid, tokenVal] of Object.entries(config.USER_TOKENS)) {
         userTokens.set(uid, tokenVal);
@@ -70,27 +59,12 @@ function getUserState(userId) {
 function createUserApi(userId) {
     const token = userTokens.get(userId) || config.USER_DISCORD_TOKEN;
     if (!token) return null;
-    
-    // Tạo X-Super-Properties chuẩn giả lập Discord Desktop Client (Base64 JSON)
-    const superProps = Buffer.from(JSON.stringify({
-        os: "Windows",
-        browser: "Discord Client",
-        release_channel: "stable",
-        client_version: "1.0.9168",
-        os_version: "10.0.22631",
-        os_arch: "x64",
-        system_locale: "vi-VN",
-        client_build_number: 345123,
-        client_event_source: null
-    })).toString('base64');
-
     return axios.create({
         baseURL: 'https://discord.com/api/v10',
         headers: {
             'Authorization': token,
             'Content-Type': 'application/json',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Discord/1.0.9168 Chrome/128.0.6613.186 Electron/32.2.7 Safari/537.36',
-            'X-Super-Properties': superProps,
             'X-Discord-Locale': 'vi'
         }
     });
@@ -368,50 +342,6 @@ function stopQrSession(userId, interaction, msg) {
     if (interaction && msg) interaction.editReply({ content: msg, embeds: [], files: [], components: [] }).catch(() => {});
 }
 
-// Hàm chuẩn hóa bóc tách dữ liệu từ /quests/@me cực kỳ an toàn
-function parseQuestItems(allQuests, now) {
-    const validQuests = [];
-    for (let x of allQuests) {
-        const configData = x.config;
-        if (!configData) continue;
-
-        const isCompleted = x.user_status?.completed_at != null || x.userStatus?.completedAt != null;
-        const expiresAt = configData.expires_at || configData.expiresAt;
-        const notExpired = !expiresAt || new Date(expiresAt).getTime() > now;
-
-        if (!isCompleted && notExpired) {
-            const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-            const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 ?? {};
-            const tasksMap = taskConfig?.tasks || {};
-            
-            const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
-            let taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0];
-            if (!taskName) {
-                taskName = (taskConfig?.video_id || configData?.video_id) ? "WATCH_VIDEO" : "PLAY_ON_DESKTOP";
-            }
-
-            const taskData = tasksMap[taskName] || {};
-            const targetProgress = taskData.target || taskConfig?.duration || 900;
-            const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-            const isEnrolled = (x.user_status?.enrolled_at ?? x.userStatus?.enrolledAt) != null;
-
-            validQuests.push({
-                rawQuest: x,
-                id: x.id,
-                name: qName,
-                taskName: taskName,
-                target: targetProgress,
-                current: Math.floor(currentProgress),
-                percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                reward: 200,
-                isCompleted: false,
-                isEnrolled: isEnrolled
-            });
-        }
-    }
-    return validQuests;
-}
-
 bot.on('interactionCreate', async (interaction) => {
     const userId = interaction.user.id;
     const state = getUserState(userId);
@@ -427,7 +357,6 @@ bot.on('interactionCreate', async (interaction) => {
             const loginEmbed = new EmbedBuilder()
                 .setColor('#5865F2')
                 .setAuthor({ name: `Yêu cầu từ: ${userName}`, iconURL: userAvatar })
-                .setThumbnail(userAvatar)
                 .setTitle('🔑 ĐĂNG NHẬP BẰNG USER TOKEN')
                 .setDescription('Vui lòng bấm vào nút bên dưới để mở giao diện nhập Token.');
 
@@ -437,7 +366,9 @@ bot.on('interactionCreate', async (interaction) => {
             await interaction.reply({ embeds: [loginEmbed], components: [row], flags: 64 });
         } 
         
-        // LỆNH /CHECK
+        // ----------------------------------------------------
+        // LỆNH /CHECK (KIỂM TRA TRẠNG THÁI ĐÃ NHẬN HAY CHƯA)
+        // ----------------------------------------------------
         else if (interaction.commandName === 'check') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -446,6 +377,7 @@ bot.on('interactionCreate', async (interaction) => {
             try {
                 const userRes = await api.get('/users/@me');
                 const pUsername = userRes.data.username || userRes.data.global_name || 'N/A';
+                const pAvatar = userRes.data.avatar ? `https://cdn.discordapp.com/avatars/${userRes.data.id}/${userRes.data.avatar}.png` : null;
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
@@ -473,16 +405,17 @@ bot.on('interactionCreate', async (interaction) => {
                 const checkEmbed = new EmbedBuilder()
                     .setColor('#5865F2')
                     .setAuthor({ name: `Kiểm tra bởi: ${userName}`, iconURL: userAvatar })
-                    .setThumbnail(userAvatar)
                     .setTitle(`📊 TRẠNG THÁI NHIỆM VỤ - @${pUsername}`)
                     .setDescription('Tổng quan trạng thái các Quest hiện có trên tài khoản của bạn:')
                     .addFields(
-                        { name: `📥 Đã nhận / Đang làm (${enrolledList.length})`, value: enrolledList.length > 0 ? enrolledList.slice(0, 15).join('\n') : '_Không có_', inline: false },
-                        { name: `📌 Chưa nhận (${notEnrolledList.length})`, value: notEnrolledList.length > 0 ? notEnrolledList.slice(0, 15).join('\n') : '_Không có_', inline: false },
-                        { name: `✅ Đã hoàn tất (${completedList.length})`, value: completedList.length > 0 ? completedList.slice(0, 10).join('\n') : '_Không có_', inline: false }
+                        { name: `📥 Đã nhận / Đang làm (${enrolledList.length})`, value: enrolledList.length > 0 ? enrolledList.join('\n') : '_Không có_', inline: false },
+                        { name: `📌 Chưa nhận (${notEnrolledList.length})`, value: notEnrolledList.length > 0 ? notEnrolledList.join('\n') : '_Không có_', inline: false },
+                        { name: `✅ Đã hoàn tất (${completedList.length})`, value: completedList.length > 0 ? completedList.join('\n') : '_Không có_', inline: false }
                     )
                     .setFooter({ text: 'Dùng lệnh /nhanquest để tự động nhận tất cả các quest chưa nhận!' })
                     .setTimestamp();
+
+                if (pAvatar) checkEmbed.setThumbnail(pAvatar);
 
                 await interaction.editReply({ embeds: [checkEmbed] });
             } catch (e) {
@@ -490,7 +423,9 @@ bot.on('interactionCreate', async (interaction) => {
             }
         }
 
-        // LỆNH /NHANQUEST
+        // ----------------------------------------------------
+        // LỆNH /NHANQUEST (TỰ ĐỘNG QUÉT VÀ NHẬN TẤT CẢ QUEST)
+        // ----------------------------------------------------
         else if (interaction.commandName === 'nhanquest') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -503,35 +438,58 @@ bot.on('interactionCreate', async (interaction) => {
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const parsed = parseQuestItems(allQuests, Date.now());
+                const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+                const now = Date.now();
 
                 let enrolledCount = 0;
                 state.quests = [];
 
-                for (let item of parsed) {
-                    if (!item.isEnrolled) {
-                        try {
-                            await api.post(`/quests/${item.id}/enroll`, {});
-                            enrolledCount++;
-                        } catch (err) {}
+                for (let x of allQuests) {
+                    const configData = x.config;
+                    if (!configData) continue;
+                    const isCompleted = x.user_status?.completed_at != null;
+                    const isEnrolled = x.user_status?.enrolled_at != null;
+                    const notExpired = new Date(configData.expires_at).getTime() > now;
+
+                    const taskConfig = (configData.task_config ?? configData.task_config_v2) || {};
+                    const tasksMap = taskConfig?.tasks || {};
+                    const hasTask = supportedTasks.some(y => tasksMap[y] != null) || taskConfig?.video_id || configData?.video_id;
+
+                    if (!isCompleted && notExpired && hasTask) {
+                        if (!isEnrolled) {
+                            try {
+                                await api.post(`/quests/${x.id}/enroll`, {});
+                                enrolledCount++;
+                            } catch (err) {}
+                        }
+
+                        const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
+                        let taskName = supportedTasks.find(t => tasksMap[t] != null);
+                        if (!taskName) {
+                            if (taskConfig.video_id || configData.video_id || tasksMap["WATCH_VIDEO"] || tasksMap["WATCH_VIDEO_ON_MOBILE"]) {
+                                taskName = tasksMap["WATCH_VIDEO_ON_MOBILE"] ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
+                            }
+                        }
+                        const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+                        const targetProgress = tasksMap[taskName]?.target || taskConfig.duration || 900;
+                        
+                        state.quests.push({
+                            id: x.id,
+                            name: qName,
+                            taskName: taskName || 'WATCH_VIDEO',
+                            target: targetProgress,
+                            current: Math.floor(currentProgress),
+                            percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
+                            reward: 200,
+                            isCompleted: false
+                        });
                     }
-                    state.quests.push({
-                        id: item.id,
-                        name: item.name,
-                        taskName: item.taskName,
-                        target: item.target,
-                        current: item.current,
-                        percent: item.percent,
-                        reward: item.reward,
-                        isCompleted: false
-                    });
                 }
 
                 state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 📥 [NhanQuest] Đã tự động nhận ${enrolledCount} quest mới và quét tổng cộng ${state.quests.length} nhiệm vụ.`);
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
-                embed.setThumbnail(userAvatar);
                 await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(false)] });
             } catch (e) {
                 await interaction.editReply({ content: `❌ Lỗi khi tự động nhận quest: ${e.response?.data?.message || e.message}` });
@@ -550,24 +508,48 @@ bot.on('interactionCreate', async (interaction) => {
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const parsed = parseQuestItems(allQuests, Date.now());
+                const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+                const now = Date.now();
 
-                state.quests = parsed.map(item => ({
-                    id: item.id,
-                    name: item.name,
-                    taskName: item.taskName,
-                    target: item.target,
-                    current: item.current,
-                    percent: item.percent,
-                    reward: item.reward,
-                    isCompleted: false
-                }));
+                state.quests = [];
+                for (let x of allQuests) {
+                    const configData = x.config;
+                    if (!configData) continue;
+                    const isCompleted = x.user_status?.completed_at != null;
+                    const notExpired = new Date(configData.expires_at).getTime() > now;
+
+                    const taskConfig = (configData.task_config ?? configData.task_config_v2) || {};
+                    const tasksMap = taskConfig?.tasks || {};
+                    const hasTask = supportedTasks.some(y => tasksMap[y] != null) || taskConfig?.video_id || configData?.video_id;
+
+                    if (!isCompleted && notExpired && hasTask) {
+                        const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
+                        let taskName = supportedTasks.find(t => tasksMap[t] != null);
+                        if (!taskName) {
+                            if (taskConfig.video_id || configData.video_id || tasksMap["WATCH_VIDEO"] || tasksMap["WATCH_VIDEO_ON_MOBILE"]) {
+                                taskName = tasksMap["WATCH_VIDEO_ON_MOBILE"] ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
+                            }
+                        }
+                        const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+                        const targetProgress = tasksMap[taskName]?.target || taskConfig.duration || 900;
+                        
+                        state.quests.push({
+                            id: x.id,
+                            name: qName,
+                            taskName: taskName || 'WATCH_VIDEO',
+                            target: targetProgress,
+                            current: Math.floor(currentProgress),
+                            percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
+                            reward: 200,
+                            isCompleted: false
+                        });
+                    }
+                }
 
                 state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 🔍 [ScanQuest] Đã quét thành công ${state.quests.length} nhiệm vụ.`);
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
-                embed.setThumbnail(userAvatar);
                 await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(false)] });
             } catch (e) {
                 await interaction.editReply({ content: `❌ Lỗi khi scan quest: ${e.response?.data?.message || e.message}` });
@@ -580,7 +562,6 @@ bot.on('interactionCreate', async (interaction) => {
                 await interaction.deferReply({ flags: 64 });
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Trạng thái của: ${userName}`, iconURL: userAvatar });
-                embed.setThumbnail(userAvatar);
                 return await interaction.editReply({ embeds: [embed] });
             }
             
@@ -589,7 +570,6 @@ bot.on('interactionCreate', async (interaction) => {
             
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Tiến trình của: ${userName}`, iconURL: userAvatar });
-            embed.setThumbnail(userAvatar);
             
             const msg = await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(true)] });
             startRunner(api, msg, buildDashboardEmbed, buildDashboardButtons, state, interaction.user);
@@ -608,8 +588,8 @@ bot.on('interactionCreate', async (interaction) => {
             const successEmbed = new EmbedBuilder()
                 .setColor('#57F287')
                 .setAuthor({ name: `Xác thực bởi: ${userName}`, iconURL: userAvatar })
-                .setThumbnail(userAvatar)
                 .setTitle('✨ XÁC THỰC TOKEN THÀNH CÔNG')
+                .setThumbnail(state.avatarUrl)
                 .setDescription(`Xin chào **@${state.username}**!\nToken đã hợp lệ. Hãy dùng lệnh \`/check\` hoặc \`/nhanquest\` để quản lý nhiệm vụ.`);
 
             const row = new ActionRowBuilder().addComponents(
@@ -644,7 +624,6 @@ bot.on('interactionCreate', async (interaction) => {
 
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Tiến trình của: ${userName}`, iconURL: userAvatar });
-            embed.setThumbnail(userAvatar);
 
             const msg = await interaction.editReply({ 
                 embeds: [embed], 
@@ -660,33 +639,55 @@ bot.on('interactionCreate', async (interaction) => {
             
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
-            embed.setThumbnail(userAvatar);
             await interaction.update({ embeds: [embed], components: [buildDashboardButtons(false)] });
         } else if (interaction.customId === 'btn_refresh') {
             if (!api) return await sendIntroMenu(interaction);
             try {
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const parsed = parseQuestItems(allQuests, Date.now());
-                state.quests = parsed.map(item => ({
-                    id: item.id,
-                    name: item.name,
-                    taskName: item.taskName,
-                    target: item.target,
-                    current: item.current,
-                    percent: item.percent,
-                    reward: item.reward,
-                    isCompleted: false
-                }));
+                const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+                const now = Date.now();
+                state.quests = [];
+                for (let x of allQuests) {
+                    const configData = x.config;
+                    if (!configData) continue;
+                    const isCompleted = x.user_status?.completed_at != null;
+                    const notExpired = new Date(configData.expires_at).getTime() > now;
+                    const taskConfig = (configData.task_config ?? configData.task_config_v2) || {};
+                    const tasksMap = taskConfig?.tasks || {};
+                    const hasTask = supportedTasks.some(y => tasksMap[y] != null) || taskConfig?.video_id || configData?.video_id;
+
+                    if (!isCompleted && notExpired && hasTask) {
+                        const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
+                        let taskName = supportedTasks.find(t => tasksMap[t] != null);
+                        if (!taskName) {
+                            if (taskConfig.video_id || configData.video_id || tasksMap["WATCH_VIDEO"] || tasksMap["WATCH_VIDEO_ON_MOBILE"]) {
+                                taskName = tasksMap["WATCH_VIDEO_ON_MOBILE"] ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
+                            }
+                        }
+                        const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+                        const targetProgress = tasksMap[taskName]?.target || taskConfig.duration || 900;
+                        
+                        state.quests.push({
+                            id: x.id,
+                            name: qName,
+                            taskName: taskName || 'WATCH_VIDEO',
+                            target: targetProgress,
+                            current: Math.floor(currentProgress),
+                            percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
+                            reward: 200,
+                            isCompleted: false
+                        });
+                    }
+                }
             } catch(err) {}
 
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Làm mới bởi: ${userName}`, iconURL: userAvatar });
-            embed.setThumbnail(userAvatar);
             await interaction.update({ embeds: [embed], components: [buildDashboardButtons(state.isRunning)] });
         }
     }
 });
 
 bot.once('ready', () => console.log(`Bot online: ${bot.user.tag}`));
-bot.login(process.env.BOT_TOKEN || config.BOT_TOKEN);
+bot.login(config.BOT_TOKEN);
