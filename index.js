@@ -179,13 +179,17 @@ function buildDashboardButtons(isRunning) {
     );
 }
 
+// ============================================================
+// PHẦN GIAO DIỆN UI ĐĂNG NHẬP & XÁC THỰC (INTRO, MODAL, QR, GUIDE)
+// ============================================================
+
+// 1. Giao diện Menu Trung tâm Xác thực (/intro hoặc /autonhiemvu)
 async function sendIntroMenu(interaction) {
     const userAvatar = interaction.user.displayAvatarURL({ dynamic: true });
     const userName = interaction.user.username;
     const botAvatar = bot.user.displayAvatarURL({ dynamic: true });
     const botName = bot.user.username;
 
-    // Phục hồi lại tiêu đề UI chuẩn từ file cũ của bạn
     const introEmbed = new EmbedBuilder()
         .setColor('#5865F2')
         .setAuthor({ name: `Thực thi bởi: ${userName}`, iconURL: userAvatar })
@@ -218,6 +222,7 @@ async function sendIntroMenu(interaction) {
     }
 }
 
+// 2. Giao diện Hướng dẫn lấy User Token (/help)
 async function sendTokenGuide(interaction) {
     const userAvatar = interaction.user.displayAvatarURL({ dynamic: true });
     const userName = interaction.user.username;
@@ -278,12 +283,71 @@ async function sendTokenGuide(interaction) {
     }
 }
 
+// 3. Giao diện Biểu mẫu nhập Token (Popup Modal) & Lệnh /login
+function buildTokenModal() {
+    const modal = new ModalBuilder()
+        .setCustomId('modal_login')
+        .setTitle('Xác thực User Token');
+    
+    modal.addComponents(
+        new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+                .setCustomId('token_input')
+                .setLabel('Dán chuỗi Discord Token')
+                .setStyle(TextInputStyle.Short)
+                .setRequired(true)
+        )
+    );
+    return modal;
+}
+
+// 4. Giao diện Embed Thông báo Đăng nhập thành công (Sau khi nhập Token hoặc Quét QR)
+function buildLoginSuccessEmbed(username, userName, userAvatar, isQr = false) {
+    const embed = new EmbedBuilder()
+        .setColor('#57F287')
+        .setTitle(isQr ? '✨ KẾT NỐI MÃ QR THÀNH CÔNG' : '✨ XÁC THỰC TOKEN THÀNH CÔNG')
+        .setDescription(
+            isQr 
+                ? `Đã liên kết tài khoản: **@${username}**`
+                : `Xin chào **@${username}**!\nToken đã hợp lệ. Hãy dùng lệnh \`/check\` hoặc \`/nhanquest\` để quản lý nhiệm vụ.`
+        );
+
+    if (!isQr && userName && userAvatar) {
+        embed.setAuthor({ name: `Xác thực bởi: ${userName}`, iconURL: userAvatar });
+        embed.setThumbnail(userAvatar);
+    }
+
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('btn_start_action')
+            .setLabel(isQr ? 'Khởi chạy Dashboard' : 'Khởi động ngay')
+            .setEmoji('🚀')
+            .setStyle(ButtonStyle.Primary)
+    );
+
+    return { embeds: [embed], components: [row] };
+}
+
+// 5. Giao diện Embed hiển thị Mã QR & Trạng thái kết nối
+function buildQrEmbeds() {
+    const loadingEmbed = new EmbedBuilder()
+        .setColor('#5865F2')
+        .setDescription('⏳ Đang kết nối cổng WebSocket Remote Auth...');
+
+    const qrEmbed = new EmbedBuilder()
+        .setColor('#5865F2')
+        .setTitle('📱 Quét mã QR xác thực')
+        .setImage('attachment://qr.png');
+
+    return { loadingEmbed, qrEmbed };
+}
+
 async function startQrSession(interaction) {
     const userId = interaction.user.id;
     if (qrSessions.has(userId)) stopQrSession(userId, null, null);
 
     await interaction.deferReply({ flags: 64 });
-    const loadingEmbed = new EmbedBuilder().setColor('#5865F2').setDescription('⏳ Đang kết nối cổng WebSocket Remote Auth...');
+    const { loadingEmbed, qrEmbed } = buildQrEmbeds();
     await interaction.editReply({ embeds: [loadingEmbed], files: [], components: [] });
 
     try {
@@ -313,10 +377,7 @@ async function startQrSession(interaction) {
                 } else if (payload.op === 'pending_remote_init') {
                     const qrBuffer = await QRCode.toBuffer(`https://discordapp.com/ra/${payload.fingerprint}`, { margin: 2, scale: 6 });
                     const attachment = new AttachmentBuilder(qrBuffer, { name: 'qr.png' });
-                    const qrEmbed = new EmbedBuilder()
-                        .setColor('#5865F2')
-                        .setTitle('📱 Quét mã QR xác thực')
-                        .setImage('attachment://qr.png');
+                    qrEmbed.setImage('attachment://qr.png');
                     await interaction.editReply({ embeds: [qrEmbed], files: [attachment] });
                 } else if (payload.op === 'finish') {
                     userTokens.set(userId, payload.token);
@@ -327,16 +388,8 @@ async function startQrSession(interaction) {
                     state.username = userRes.data.username || userRes.data.global_name || 'N/A';
                     state.avatarUrl = userRes.data.avatar ? `https://cdn.discordapp.com/avatars/${userRes.data.id}/${userRes.data.avatar}.png` : null;
 
-                    const successEmbed = new EmbedBuilder()
-                        .setColor('#57F287')
-                        .setTitle('✨ KẾT NỐI MÃ QR THÀNH CÔNG')
-                        .setDescription(`Đã liên kết tài khoản: **@${state.username}**`)
-                        .setThumbnail(state.avatarUrl);
-
-                    const row = new ActionRowBuilder().addComponents(
-                        new ButtonBuilder().setCustomId('btn_start_action').setLabel('Khởi chạy Dashboard').setStyle(ButtonStyle.Primary).setEmoji('🚀')
-                    );
-                    await interaction.editReply({ embeds: [successEmbed], files: [], components: [row] });
+                    const successData = buildLoginSuccessEmbed(state.username, null, null, true);
+                    await interaction.editReply({ embeds: successData.embeds, files: [], components: successData.components });
                 }
             } catch (e) {}
         });
@@ -391,7 +444,6 @@ bot.on('interactionCreate', async (interaction) => {
             try {
                 const userRes = await api.get('/users/@me');
                 const pUsername = userRes.data.username || userRes.data.global_name || 'N/A';
-                const pAvatar = userRes.data.avatar ? `https://cdn.discordapp.com/avatars/${userRes.data.id}/${userRes.data.avatar}.png` : null;
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
@@ -463,6 +515,12 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                    const tasksMap = taskConfig?.tasks || {};
+                    
+                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
+                    if (!taskName) continue;
+
                     if (!isCompleted && notExpired) {
                         if (!isEnrolled) {
                             try {
@@ -475,16 +533,8 @@ bot.on('interactionCreate', async (interaction) => {
                         }
 
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                        const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
-                        const tasksMap = taskConfig?.tasks || {};
-                        
-                        let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
-                        if (taskConfig?.video_id || configData?.video_id) {
-                            taskName = "WATCH_VIDEO";
-                        }
-
                         const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 900;
+                        const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
                         
                         state.quests.push({
@@ -511,6 +561,7 @@ bot.on('interactionCreate', async (interaction) => {
             }
         } 
         
+        // LỆNH /SCANQUEST
         else if (interaction.commandName === 'scanquest') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -534,18 +585,16 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                    const tasksMap = taskConfig?.tasks || {};
+                    
+                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
+                    if (!taskName) continue;
+
                     if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                        const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
-                        const tasksMap = taskConfig?.tasks || {};
-                        
-                        let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
-                        if (taskConfig?.video_id || configData?.video_id) {
-                            taskName = "WATCH_VIDEO";
-                        }
-
                         const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 900;
+                        const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
                         
                         state.quests.push({
@@ -603,17 +652,8 @@ bot.on('interactionCreate', async (interaction) => {
             state.username = userRes.data.username || userRes.data.global_name || 'N/A';
             state.avatarUrl = userRes.data.avatar ? `https://cdn.discordapp.com/avatars/${userRes.data.id}/${userRes.data.avatar}.png` : null;
             
-            const successEmbed = new EmbedBuilder()
-                .setColor('#57F287')
-                .setAuthor({ name: `Xác thực bởi: ${userName}`, iconURL: userAvatar })
-                .setThumbnail(userAvatar)
-                .setTitle('✨ XÁC THỰC TOKEN THÀNH CÔNG')
-                .setDescription(`Xin chào **@${state.username}**!\nToken đã hợp lệ. Hãy dùng lệnh \`/check\` hoặc \`/nhanquest\` để quản lý nhiệm vụ.`);
-
-            const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('btn_start_action').setLabel('Khởi động ngay').setEmoji('🚀').setStyle(ButtonStyle.Primary)
-            );
-            await interaction.editReply({ embeds: [successEmbed], components: [row] });
+            const successData = buildLoginSuccessEmbed(state.username, userName, userAvatar, false);
+            await interaction.editReply({ embeds: successData.embeds, components: successData.components });
         } catch (e) {
             userTokens.delete(userId);
             await interaction.editReply({ content: '❌ Token không hợp lệ hoặc đã hết hạn.' });
@@ -622,10 +662,7 @@ bot.on('interactionCreate', async (interaction) => {
         const api = createUserApi(userId);
 
         if (interaction.customId === 'btn_login_token') {
-            const modal = new ModalBuilder().setCustomId('modal_login').setTitle('Xác thực User Token');
-            modal.addComponents(new ActionRowBuilder().addComponents(
-                new TextInputBuilder().setCustomId('token_input').setLabel('Dán chuỗi Discord Token').setStyle(TextInputStyle.Short).setRequired(true)
-            ));
+            const modal = buildTokenModal();
             await interaction.showModal(modal);
         } else if (interaction.customId === 'btn_login_qr') {
             await startQrSession(interaction);
@@ -674,19 +711,17 @@ bot.on('interactionCreate', async (interaction) => {
                     
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
+
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                    const tasksMap = taskConfig?.tasks || {};
+                    
+                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
+                    if (!taskName) continue;
                     
                     if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                        const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
-                        const tasksMap = taskConfig?.tasks || {};
-                        
-                        let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
-                        if (taskConfig?.video_id || configData?.video_id) {
-                            taskName = "WATCH_VIDEO";
-                        }
-
                         const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 900;
+                        const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
                         
                         state.quests.push({
