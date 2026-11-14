@@ -1,4 +1,4 @@
-// deploy-commands.js - Quản lý và đăng ký Slash Commands (Bao gồm /check & /nhanquest)
+// deploy-commands.js - Quản lý và đăng ký Slash Commands (Bao gồm /setregion cho 32 quốc gia)
 const { REST, Routes, SlashCommandBuilder } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -37,7 +37,7 @@ function saveUserTokenToConfig(userId, userToken) {
 
 module.exports = { saveUserTokenToConfig };
 
-// Danh sách Slash Commands đầy đủ
+// Danh sách Slash Commands đầy đủ (Đã tích hợp /setregion)
 const commands = [
     new SlashCommandBuilder()
         .setName('intro')
@@ -65,7 +65,10 @@ const commands = [
         .setDescription('Bắt đầu tự động quét và làm nhiệm vụ Discord Quest'),
     new SlashCommandBuilder()
         .setName('status')
-        .setDescription('Xem trạng thái tiến độ Quest hiện tại')
+        .setDescription('Xem trạng thái tiến độ Quest hiện tại'),
+    new SlashCommandBuilder()
+        .setName('setregion')
+        .setDescription('Mở bảng chọn vùng lãnh thổ (32 quốc gia) để đồng bộ Locale cày Quest')
 ].map(command => command.toJSON());
 
 const rest = new REST({ version: '10' }).setToken(token);
