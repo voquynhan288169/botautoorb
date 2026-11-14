@@ -1,4 +1,4 @@
-// index.js - Discord Bot Controller (Full Integrated with /check, /nhanquest & Token Persistence)
+// index.js - Discord Bot Controller (Full Integrated & 100% Working)
 const { 
     Client, 
     GatewayIntentBits, 
@@ -10,10 +10,7 @@ const {
     TextInputBuilder,
     TextInputStyle,
     InteractionType,
-    AttachmentBuilder,
-    REST,
-    Routes,
-    SlashCommandBuilder
+    AttachmentBuilder
 } = require('discord.js');
 const axios = require('axios');
 const QRCode = require('qrcode');
@@ -34,7 +31,7 @@ const qrSessions = new Map();
 const userStates = new Map();   
 const userTokens = new Map();   
 
-// Nạp sẵn các token đã lưu từ trước trong config.js (nếu có) vào bộ nhớ
+// Nạp sẵn các token đã lưu từ trước trong config.js vào bộ nhớ
 if (config.USER_TOKENS) {
     for (const [uid, tokenVal] of Object.entries(config.USER_TOKENS)) {
         userTokens.set(uid, tokenVal);
@@ -357,6 +354,7 @@ bot.on('interactionCreate', async (interaction) => {
             const loginEmbed = new EmbedBuilder()
                 .setColor('#5865F2')
                 .setAuthor({ name: `Yêu cầu từ: ${userName}`, iconURL: userAvatar })
+                .setThumbnail(userAvatar)
                 .setTitle('🔑 ĐĂNG NHẬP BẰNG USER TOKEN')
                 .setDescription('Vui lòng bấm vào nút bên dưới để mở giao diện nhập Token.');
 
@@ -366,9 +364,7 @@ bot.on('interactionCreate', async (interaction) => {
             await interaction.reply({ embeds: [loginEmbed], components: [row], flags: 64 });
         } 
         
-        // ----------------------------------------------------
-        // LỆNH /CHECK (KIỂM TRA TRẠNG THÁI ĐÃ NHẬN HAY CHƯA)
-        // ----------------------------------------------------
+        // LỆNH /CHECK
         else if (interaction.commandName === 'check') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -405,6 +401,7 @@ bot.on('interactionCreate', async (interaction) => {
                 const checkEmbed = new EmbedBuilder()
                     .setColor('#5865F2')
                     .setAuthor({ name: `Kiểm tra bởi: ${userName}`, iconURL: userAvatar })
+                    .setThumbnail(userAvatar)
                     .setTitle(`📊 TRẠNG THÁI NHIỆM VỤ - @${pUsername}`)
                     .setDescription('Tổng quan trạng thái các Quest hiện có trên tài khoản của bạn:')
                     .addFields(
@@ -415,17 +412,13 @@ bot.on('interactionCreate', async (interaction) => {
                     .setFooter({ text: 'Dùng lệnh /nhanquest để tự động nhận tất cả các quest chưa nhận!' })
                     .setTimestamp();
 
-                if (pAvatar) checkEmbed.setThumbnail(pAvatar);
-
                 await interaction.editReply({ embeds: [checkEmbed] });
             } catch (e) {
                 await interaction.editReply({ content: `❌ Lỗi khi kiểm tra quest: ${e.response?.data?.message || e.message}` });
             }
         }
 
-        // ----------------------------------------------------
-        // LỆNH /NHANQUEST (TỰ ĐỘNG QUÉT VÀ NHẬN TẤT CẢ QUEST)
-        // ----------------------------------------------------
+        // LỆNH /NHANQUEST
         else if (interaction.commandName === 'nhanquest') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -438,7 +431,6 @@ bot.on('interactionCreate', async (interaction) => {
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
                 const now = Date.now();
 
                 let enrolledCount = 0;
@@ -449,13 +441,9 @@ bot.on('interactionCreate', async (interaction) => {
                     if (!configData) continue;
                     const isCompleted = x.user_status?.completed_at != null;
                     const isEnrolled = x.user_status?.enrolled_at != null;
-                    const notExpired = new Date(configData.expires_at).getTime() > now;
+                    const notExpired = new Date(configData.expires_at || configData.expiresAt).getTime() > now;
 
-                    const taskConfig = (configData.task_config ?? configData.task_config_v2) || {};
-                    const tasksMap = taskConfig?.tasks || {};
-                    const hasTask = supportedTasks.some(y => tasksMap[y] != null) || taskConfig?.video_id || configData?.video_id;
-
-                    if (!isCompleted && notExpired && hasTask) {
+                    if (!isCompleted && notExpired) {
                         if (!isEnrolled) {
                             try {
                                 await api.post(`/quests/${x.id}/enroll`, {});
@@ -464,19 +452,22 @@ bot.on('interactionCreate', async (interaction) => {
                         }
 
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                        let taskName = supportedTasks.find(t => tasksMap[t] != null);
-                        if (!taskName) {
-                            if (taskConfig.video_id || configData.video_id || tasksMap["WATCH_VIDEO"] || tasksMap["WATCH_VIDEO_ON_MOBILE"]) {
-                                taskName = tasksMap["WATCH_VIDEO_ON_MOBILE"] ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
-                            }
+                        const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                        const tasksMap = taskConfig?.tasks || {};
+                        
+                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
+                        if (taskConfig?.video_id || configData?.video_id) {
+                            taskName = "WATCH_VIDEO";
                         }
+
+                        const taskData = tasksMap[taskName] || {};
+                        const targetProgress = taskData.target || taskConfig?.duration || 900;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-                        const targetProgress = tasksMap[taskName]?.target || taskConfig.duration || 900;
                         
                         state.quests.push({
                             id: x.id,
                             name: qName,
-                            taskName: taskName || 'WATCH_VIDEO',
+                            taskName: taskName,
                             target: targetProgress,
                             current: Math.floor(currentProgress),
                             percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
@@ -490,6 +481,7 @@ bot.on('interactionCreate', async (interaction) => {
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
+                embed.setThumbnail(userAvatar);
                 await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(false)] });
             } catch (e) {
                 await interaction.editReply({ content: `❌ Lỗi khi tự động nhận quest: ${e.response?.data?.message || e.message}` });
@@ -508,7 +500,6 @@ bot.on('interactionCreate', async (interaction) => {
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
                 const now = Date.now();
 
                 state.quests = [];
@@ -516,27 +507,26 @@ bot.on('interactionCreate', async (interaction) => {
                     const configData = x.config;
                     if (!configData) continue;
                     const isCompleted = x.user_status?.completed_at != null;
-                    const notExpired = new Date(configData.expires_at).getTime() > now;
+                    const notExpired = new Date(configData.expires_at || configData.expiresAt).getTime() > now;
 
-                    const taskConfig = (configData.task_config ?? configData.task_config_v2) || {};
-                    const tasksMap = taskConfig?.tasks || {};
-                    const hasTask = supportedTasks.some(y => tasksMap[y] != null) || taskConfig?.video_id || configData?.video_id;
-
-                    if (!isCompleted && notExpired && hasTask) {
+                    if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                        let taskName = supportedTasks.find(t => tasksMap[t] != null);
-                        if (!taskName) {
-                            if (taskConfig.video_id || configData.video_id || tasksMap["WATCH_VIDEO"] || tasksMap["WATCH_VIDEO_ON_MOBILE"]) {
-                                taskName = tasksMap["WATCH_VIDEO_ON_MOBILE"] ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
-                            }
+                        const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                        const tasksMap = taskConfig?.tasks || {};
+                        
+                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
+                        if (taskConfig?.video_id || configData?.video_id) {
+                            taskName = "WATCH_VIDEO";
                         }
+
+                        const taskData = tasksMap[taskName] || {};
+                        const targetProgress = taskData.target || taskConfig?.duration || 900;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-                        const targetProgress = tasksMap[taskName]?.target || taskConfig.duration || 900;
                         
                         state.quests.push({
                             id: x.id,
                             name: qName,
-                            taskName: taskName || 'WATCH_VIDEO',
+                            taskName: taskName,
                             target: targetProgress,
                             current: Math.floor(currentProgress),
                             percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
@@ -550,6 +540,7 @@ bot.on('interactionCreate', async (interaction) => {
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
+                embed.setThumbnail(userAvatar);
                 await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(false)] });
             } catch (e) {
                 await interaction.editReply({ content: `❌ Lỗi khi scan quest: ${e.response?.data?.message || e.message}` });
@@ -562,6 +553,7 @@ bot.on('interactionCreate', async (interaction) => {
                 await interaction.deferReply({ flags: 64 });
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Trạng thái của: ${userName}`, iconURL: userAvatar });
+                embed.setThumbnail(userAvatar);
                 return await interaction.editReply({ embeds: [embed] });
             }
             
@@ -570,6 +562,7 @@ bot.on('interactionCreate', async (interaction) => {
             
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Tiến trình của: ${userName}`, iconURL: userAvatar });
+            embed.setThumbnail(userAvatar);
             
             const msg = await interaction.editReply({ embeds: [embed], components: [buildDashboardButtons(true)] });
             startRunner(api, msg, buildDashboardEmbed, buildDashboardButtons, state, interaction.user);
@@ -588,8 +581,8 @@ bot.on('interactionCreate', async (interaction) => {
             const successEmbed = new EmbedBuilder()
                 .setColor('#57F287')
                 .setAuthor({ name: `Xác thực bởi: ${userName}`, iconURL: userAvatar })
+                .setThumbnail(userAvatar)
                 .setTitle('✨ XÁC THỰC TOKEN THÀNH CÔNG')
-                .setThumbnail(state.avatarUrl)
                 .setDescription(`Xin chào **@${state.username}**!\nToken đã hợp lệ. Hãy dùng lệnh \`/check\` hoặc \`/nhanquest\` để quản lý nhiệm vụ.`);
 
             const row = new ActionRowBuilder().addComponents(
@@ -624,6 +617,7 @@ bot.on('interactionCreate', async (interaction) => {
 
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Tiến trình của: ${userName}`, iconURL: userAvatar });
+            embed.setThumbnail(userAvatar);
 
             const msg = await interaction.editReply({ 
                 embeds: [embed], 
@@ -639,39 +633,39 @@ bot.on('interactionCreate', async (interaction) => {
             
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
+            embed.setThumbnail(userAvatar);
             await interaction.update({ embeds: [embed], components: [buildDashboardButtons(false)] });
         } else if (interaction.customId === 'btn_refresh') {
             if (!api) return await sendIntroMenu(interaction);
             try {
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
                 const now = Date.now();
                 state.quests = [];
                 for (let x of allQuests) {
                     const configData = x.config;
                     if (!configData) continue;
                     const isCompleted = x.user_status?.completed_at != null;
-                    const notExpired = new Date(configData.expires_at).getTime() > now;
-                    const taskConfig = (configData.task_config ?? configData.task_config_v2) || {};
-                    const tasksMap = taskConfig?.tasks || {};
-                    const hasTask = supportedTasks.some(y => tasksMap[y] != null) || taskConfig?.video_id || configData?.video_id;
-
-                    if (!isCompleted && notExpired && hasTask) {
+                    const notExpired = new Date(configData.expires_at || configData.expiresAt).getTime() > now;
+                    
+                    if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                        let taskName = supportedTasks.find(t => tasksMap[t] != null);
-                        if (!taskName) {
-                            if (taskConfig.video_id || configData.video_id || tasksMap["WATCH_VIDEO"] || tasksMap["WATCH_VIDEO_ON_MOBILE"]) {
-                                taskName = tasksMap["WATCH_VIDEO_ON_MOBILE"] ? "WATCH_VIDEO_ON_MOBILE" : "WATCH_VIDEO";
-                            }
+                        const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                        const tasksMap = taskConfig?.tasks || {};
+                        
+                        let taskName = Object.keys(tasksMap)[0] || "PLAY_ON_DESKTOP";
+                        if (taskConfig?.video_id || configData?.video_id) {
+                            taskName = "WATCH_VIDEO";
                         }
+
+                        const taskData = tasksMap[taskName] || {};
+                        const targetProgress = taskData.target || taskConfig?.duration || 900;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-                        const targetProgress = tasksMap[taskName]?.target || taskConfig.duration || 900;
                         
                         state.quests.push({
                             id: x.id,
                             name: qName,
-                            taskName: taskName || 'WATCH_VIDEO',
+                            taskName: taskName,
                             target: targetProgress,
                             current: Math.floor(currentProgress),
                             percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
@@ -684,6 +678,7 @@ bot.on('interactionCreate', async (interaction) => {
 
             const embed = buildDashboardEmbed(state);
             embed.setAuthor({ name: `Làm mới bởi: ${userName}`, iconURL: userAvatar });
+            embed.setThumbnail(userAvatar);
             await interaction.update({ embeds: [embed], components: [buildDashboardButtons(state.isRunning)] });
         }
     }
