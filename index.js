@@ -31,7 +31,7 @@ const QRCode = require('qrcode');
 const WebSocket = require('ws');
 const crypto = require('crypto');
 const config = require('./config');
-const { startRunner } = require('./runner');
+const { startRunner, getGlobalStats } = require('./runner');
 const { saveUserTokenToConfig } = require('./deploy-commands');
 
 const bot = new Client({
@@ -90,7 +90,7 @@ function makeProgressBar(percent, length = 10) {
     return '🟩'.repeat(filled) + '⬛'.repeat(empty);
 }
 
-// Cải tiến hàm tính thời gian dự kiến cho cơ chế SONG SONG (lấy max thời gian còn lại của các quest chưa xong)
+// Cải tiến hàm tính thời gian dự kiến cho cơ chế SONG SONG (lấy max thời gian còn lại)
 function calculateEstimatedTime(quests) {
     let maxRemainingSeconds = 0;
     for (const q of quests) {
@@ -187,7 +187,6 @@ function buildDashboardButtons(isRunning) {
 // PHẦN GIAO DIỆN UI ĐĂNG NHẬP & XÁC THỰC (INTRO, MODAL, QR, GUIDE)
 // ============================================================
 
-// 1. Giao diện Menu Trung tâm Xác thực (/intro hoặc /autonhiemvu)
 async function sendIntroMenu(interaction) {
     const userAvatar = interaction.user.displayAvatarURL({ dynamic: true });
     const userName = interaction.user.username;
@@ -226,7 +225,6 @@ async function sendIntroMenu(interaction) {
     }
 }
 
-// 2. Giao diện Hướng dẫn lấy User Token (/help)
 async function sendTokenGuide(interaction) {
     const userAvatar = interaction.user.displayAvatarURL({ dynamic: true });
     const userName = interaction.user.username;
@@ -287,7 +285,6 @@ async function sendTokenGuide(interaction) {
     }
 }
 
-// 3. Giao diện Biểu mẫu nhập Token (Popup Modal) & Lệnh /login
 function buildTokenModal() {
     const modal = new ModalBuilder()
         .setCustomId('modal_login')
@@ -305,7 +302,6 @@ function buildTokenModal() {
     return modal;
 }
 
-// 4. Giao diện Embed Thông báo Đăng nhập thành công (Sau khi nhập Token hoặc Quét QR)
 function buildLoginSuccessEmbed(username, userName, userAvatar, isQr = false) {
     const embed = new EmbedBuilder()
         .setColor('#57F287')
@@ -332,7 +328,6 @@ function buildLoginSuccessEmbed(username, userName, userAvatar, isQr = false) {
     return { embeds: [embed], components: [row] };
 }
 
-// 5. Giao diện Embed hiển thị Mã QR & Trạng thái kết nối
 function buildQrEmbeds() {
     const loadingEmbed = new EmbedBuilder()
         .setColor('#5865F2')
@@ -519,11 +514,21 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
-                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
-                    if (!taskName) continue;
+                    // Nhận diện linh hoạt task được hỗ trợ hoặc có chứa video_id
+                    let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
+                    if (!taskName) {
+                        const firstKey = Object.keys(tasksMap)[0];
+                        if (firstKey) {
+                            taskName = firstKey;
+                        } else if (taskConfig?.video_id || configData?.video_id || tasksMap["WATCH_VIDEO"]) {
+                            taskName = "WATCH_VIDEO";
+                        } else {
+                            continue;
+                        }
+                    }
 
                     if (!isCompleted && notExpired) {
                         if (!isEnrolled) {
@@ -540,6 +545,7 @@ bot.on('interactionCreate', async (interaction) => {
                         const taskData = tasksMap[taskName] || {};
                         const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+                        const rewardOrbs = configData.reward_config?.orbs ?? configData.rewardConfig?.orbs ?? configData.reward ?? 200;
                         
                         state.quests.push({
                             id: x.id,
@@ -548,7 +554,7 @@ bot.on('interactionCreate', async (interaction) => {
                             target: targetProgress,
                             current: Math.floor(currentProgress),
                             percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                            reward: 200,
+                            reward: rewardOrbs,
                             isCompleted: false
                         });
                     }
@@ -589,17 +595,28 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
-                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
-                    if (!taskName) continue;
+                    // Nhận diện linh hoạt task được hỗ trợ hoặc có chứa video_id
+                    let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
+                    if (!taskName) {
+                        const firstKey = Object.keys(tasksMap)[0];
+                        if (firstKey) {
+                            taskName = firstKey;
+                        } else if (taskConfig?.video_id || configData?.video_id || tasksMap["WATCH_VIDEO"]) {
+                            taskName = "WATCH_VIDEO";
+                        } else {
+                            continue;
+                        }
+                    }
 
                     if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
                         const taskData = tasksMap[taskName] || {};
                         const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+                        const rewardOrbs = configData.reward_config?.orbs ?? configData.rewardConfig?.orbs ?? configData.reward ?? 200;
                         
                         state.quests.push({
                             id: x.id,
@@ -608,7 +625,7 @@ bot.on('interactionCreate', async (interaction) => {
                             target: targetProgress,
                             current: Math.floor(currentProgress),
                             percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                            reward: 200,
+                            reward: rewardOrbs,
                             isCompleted: false
                         });
                     }
@@ -623,17 +640,31 @@ bot.on('interactionCreate', async (interaction) => {
             } catch (e) {
                 await interaction.editReply({ content: `❌ Lỗi khi scan quest: ${e.response?.data?.message || e.message}` });
             }
-        } else if (interaction.commandName === 'start' || interaction.commandName === 'status') {
+        } 
+        
+        // LỆNH /STATUS
+        else if (interaction.commandName === 'status') {
+            const stats = getGlobalStats();
+
+            const statusEmbed = new EmbedBuilder()
+                .setColor('#57F287')
+                .setAuthor({ name: `Hệ thống bởi: ${userName}`, iconURL: userAvatar })
+                .setTitle('📈 THỐNG KÊ TRẠNG THÁI HỆ THỐNG BOT')
+                .setDescription(
+                    `🤖 **Bot Status:** \`Online & Hoạt động ổn định\`\n` +
+                    `👥 **Số người đang cày Quest:** \`${stats.activeUsersCount}\` người\n` +
+                    `🏆 **Tổng số người đã cày xong:** \`${stats.completedUsersCount}\` người\n` +
+                    `━━━━━━━━━━━━━━━━━━━━━━━━━━━`
+                )
+                .setFooter({ text: 'Auto Quest Engine • Thống kê thời gian thực' })
+                .setTimestamp();
+
+            return await interaction.reply({ embeds: [statusEmbed], flags: 64 });
+        } 
+        
+        else if (interaction.commandName === 'start') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
-            
-            if (interaction.commandName === 'status') {
-                await interaction.deferReply({ flags: 64 });
-                const embed = buildDashboardEmbed(state);
-                embed.setAuthor({ name: `Trạng thái của: ${userName}`, iconURL: userAvatar });
-                embed.setThumbnail(userAvatar);
-                return await interaction.editReply({ embeds: [embed] });
-            }
             
             await interaction.deferReply();
             if (state.isRunning) return await interaction.editReply({ content: "⚠️ Tiến trình đang chạy!" });
@@ -716,17 +747,27 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
-                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
-                    if (!taskName) continue;
+                    let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
+                    if (!taskName) {
+                        const firstKey = Object.keys(tasksMap)[0];
+                        if (firstKey) {
+                            taskName = firstKey;
+                        } else if (taskConfig?.video_id || configData?.video_id || tasksMap["WATCH_VIDEO"]) {
+                            taskName = "WATCH_VIDEO";
+                        } else {
+                            continue;
+                        }
+                    }
                     
                     if (!isCompleted && notExpired) {
                         const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
                         const taskData = tasksMap[taskName] || {};
                         const targetProgress = taskData.target || taskConfig?.duration || 300;
                         const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+                        const rewardOrbs = configData.reward_config?.orbs ?? configData.rewardConfig?.orbs ?? configData.reward ?? 200;
                         
                         state.quests.push({
                             id: x.id,
@@ -735,7 +776,7 @@ bot.on('interactionCreate', async (interaction) => {
                             target: targetProgress,
                             current: Math.floor(currentProgress),
                             percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                            reward: 200,
+                            reward: rewardOrbs,
                             isCompleted: false
                         });
                     }
