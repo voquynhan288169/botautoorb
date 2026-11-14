@@ -45,9 +45,6 @@ const qrSessions = new Map();
 const userStates = new Map();   
 const userTokens = new Map();   
 
-// Danh sách các loại Task thực tế mà hệ thống automation hỗ trợ
-const SUPPORTED_TASK_TYPES = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
-
 // Nạp sẵn các token đã lưu từ trước trong config.js vào bộ nhớ
 if (config.USER_TOKENS) {
     for (const [uid, tokenVal] of Object.entries(config.USER_TOKENS)) {
@@ -88,7 +85,7 @@ function createUserApi(userId) {
     })).toString('base64');
 
     return axios.create({
-        baseURL: 'https://discord.com/api/v9',
+        baseURL: 'https://discord.com/api/v10',
         headers: {
             'Authorization': token,
             'Content-Type': 'application/json',
@@ -371,6 +368,50 @@ function stopQrSession(userId, interaction, msg) {
     if (interaction && msg) interaction.editReply({ content: msg, embeds: [], files: [], components: [] }).catch(() => {});
 }
 
+// Hàm chuẩn hóa bóc tách dữ liệu từ /quests/@me
+function parseQuestItems(allQuests, now) {
+    const validQuests = [];
+    for (let x of allQuests) {
+        const configData = x.config;
+        if (!configData) continue;
+
+        const isCompleted = x.user_status?.completed_at != null || x.userStatus?.completedAt != null;
+        const expiresAt = configData.expires_at || configData.expiresAt;
+        const notExpired = !expiresAt || new Date(expiresAt).getTime() > now;
+
+        if (!isCompleted && notExpired) {
+            const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
+            const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 ?? {};
+            const tasksMap = taskConfig?.tasks || {};
+            
+            const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
+            let taskName = supportedTasks.find(t => tasksMap[t] != null) || Object.keys(tasksMap)[0];
+            if (!taskName) {
+                taskName = (taskConfig?.video_id || configData?.video_id) ? "WATCH_VIDEO" : "PLAY_ON_DESKTOP";
+            }
+
+            const taskData = tasksMap[taskName] || {};
+            const targetProgress = taskData.target || taskConfig?.duration || 900;
+            const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
+            const isEnrolled = (x.user_status?.enrolled_at ?? x.userStatus?.enrolledAt) != null;
+
+            validQuests.push({
+                rawQuest: x,
+                id: x.id,
+                name: qName,
+                taskName: taskName,
+                target: targetProgress,
+                current: Math.floor(currentProgress),
+                percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
+                reward: 200,
+                isCompleted: false,
+                isEnrolled: isEnrolled
+            });
+        }
+    }
+    return validQuests;
+}
+
 bot.on('interactionCreate', async (interaction) => {
     const userId = interaction.user.id;
     const state = getUserState(userId);
@@ -436,9 +477,9 @@ bot.on('interactionCreate', async (interaction) => {
                     .setTitle(`📊 TRẠNG THÁI NHIỆM VỤ - @${pUsername}`)
                     .setDescription('Tổng quan trạng thái các Quest hiện có trên tài khoản của bạn:')
                     .addFields(
-                        { name: `📥 Đã nhận / Đang làm (${enrolledList.length})`, value: enrolledList.length > 0 ? enrolledList.join('\n') : '_Không có_', inline: false },
-                        { name: `📌 Chưa nhận (${notEnrolledList.length})`, value: notEnrolledList.length > 0 ? notEnrolledList.join('\n') : '_Không có_', inline: false },
-                        { name: `✅ Đã hoàn tất (${completedList.length})`, value: completedList.length > 0 ? completedList.join('\n') : '_Không có_', inline: false }
+                        { name: `📥 Đã nhận / Đang làm (${enrolledList.length})`, value: enrolledList.length > 0 ? enrolledList.slice(0, 15).join('\n') : '_Không có_', inline: false },
+                        { name: `📌 Chưa nhận (${notEnrolledList.length})`, value: notEnrolledList.length > 0 ? notEnrolledList.slice(0, 15).join('\n') : '_Không có_', inline: false },
+                        { name: `✅ Đã hoàn tất (${completedList.length})`, value: completedList.length > 0 ? completedList.slice(0, 10).join('\n') : '_Không có_', inline: false }
                     )
                     .setFooter({ text: 'Dùng lệnh /nhanquest để tự động nhận tất cả các quest chưa nhận!' })
                     .setTimestamp();
@@ -449,7 +490,7 @@ bot.on('interactionCreate', async (interaction) => {
             }
         }
 
-        // LỆNH /NHANQUEST (Đã chuẩn hóa lọc expires_at & lọc bỏ task không hỗ trợ)
+        // LỆNH /NHANQUEST
         else if (interaction.commandName === 'nhanquest') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -462,63 +503,31 @@ bot.on('interactionCreate', async (interaction) => {
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const now = Date.now();
+                const parsed = parseQuestItems(allQuests, Date.now());
 
                 let enrolledCount = 0;
                 state.quests = [];
 
-                for (let x of allQuests) {
-                    const configData = x.config;
-                    if (!configData) continue;
-                    
-                    const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                    const isCompleted = x.user_status?.completed_at != null;
-                    const isEnrolled = x.user_status?.enrolled_at != null;
-                    
-                    const expTime = configData.expires_at || configData.expiresAt;
-                    const notExpired = !expTime || new Date(expTime).getTime() > now;
-
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
-                    const tasksMap = taskConfig?.tasks || {};
-                    
-                    // Lọc tìm task được hỗ trợ, nếu không có task hợp lệ (ví dụ PURCHASE_ITEM) thì bỏ qua
-                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
-                    if (!taskName) continue;
-
-                    if (!isCompleted && notExpired) {
-                        if (!isEnrolled) {
-                            try {
-                                await api.post(`/quests/${x.id}/enroll`, {
-                                    location: 11,
-                                    is_targeted: false
-                                });
-                                enrolledCount++;
-                                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 📥 [NhanQuest] Đã nhận thành công: "${qName}"`);
-                            } catch (err) {
-                                const errCode = err.response?.status || '';
-                                const errMsg = err.response?.data?.message || err.message;
-                                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] ❌ Lỗi nhận "${qName}" (${errCode}): ${errMsg}`);
-                            }
-                        }
-
-                        const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 300;
-                        const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-                        
-                        state.quests.push({
-                            id: x.id,
-                            name: qName,
-                            taskName: taskName,
-                            target: targetProgress,
-                            current: Math.floor(currentProgress),
-                            percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                            reward: 200,
-                            isCompleted: false
-                        });
+                for (let item of parsed) {
+                    if (!item.isEnrolled) {
+                        try {
+                            await api.post(`/quests/${item.id}/enroll`, {});
+                            enrolledCount++;
+                        } catch (err) {}
                     }
+                    state.quests.push({
+                        id: item.id,
+                        name: item.name,
+                        taskName: item.taskName,
+                        target: item.target,
+                        current: item.current,
+                        percent: item.percent,
+                        reward: item.reward,
+                        isCompleted: false
+                    });
                 }
 
-                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 📥 [NhanQuest] Đã xử lý nhận ${enrolledCount} quest mới và quét tổng cộng ${state.quests.length} nhiệm vụ.`);
+                state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 📥 [NhanQuest] Đã tự động nhận ${enrolledCount} quest mới và quét tổng cộng ${state.quests.length} nhiệm vụ.`);
                 
                 const embed = buildDashboardEmbed(state);
                 embed.setAuthor({ name: `Thao tác bởi: ${userName}`, iconURL: userAvatar });
@@ -529,7 +538,6 @@ bot.on('interactionCreate', async (interaction) => {
             }
         } 
         
-        // LỆNH /SCANQUEST (Đã đồng bộ lọc expires_at & lọc bỏ task không hỗ trợ)
         else if (interaction.commandName === 'scanquest') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -542,42 +550,18 @@ bot.on('interactionCreate', async (interaction) => {
 
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const now = Date.now();
+                const parsed = parseQuestItems(allQuests, Date.now());
 
-                state.quests = [];
-                for (let x of allQuests) {
-                    const configData = x.config;
-                    if (!configData) continue;
-
-                    const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                    const isCompleted = x.user_status?.completed_at != null;
-
-                    const expTime = configData.expires_at || configData.expiresAt;
-                    const notExpired = !expTime || new Date(expTime).getTime() > now;
-
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
-                    const tasksMap = taskConfig?.tasks || {};
-                    
-                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
-                    if (!taskName) continue;
-
-                    if (!isCompleted && notExpired) {
-                        const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 300;
-                        const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-                        
-                        state.quests.push({
-                            id: x.id,
-                            name: qName,
-                            taskName: taskName,
-                            target: targetProgress,
-                            current: Math.floor(currentProgress),
-                            percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                            reward: 200,
-                            isCompleted: false
-                        });
-                    }
-                }
+                state.quests = parsed.map(item => ({
+                    id: item.id,
+                    name: item.name,
+                    taskName: item.taskName,
+                    target: item.target,
+                    current: item.current,
+                    percent: item.percent,
+                    reward: item.reward,
+                    isCompleted: false
+                }));
 
                 state.logs.push(`[${new Date().toLocaleTimeString('vi-VN', { hour12: false })}] 🔍 [ScanQuest] Đã quét thành công ${state.quests.length} nhiệm vụ.`);
                 
@@ -683,41 +667,17 @@ bot.on('interactionCreate', async (interaction) => {
             try {
                 const res = await api.get('/quests/@me');
                 const allQuests = res.data.quests || res.data || [];
-                const now = Date.now();
-                state.quests = [];
-                for (let x of allQuests) {
-                    const configData = x.config;
-                    if (!configData) continue;
-                    
-                    const qName = configData.messages?.quest_name || configData.messages?.questName || x.id;
-                    const isCompleted = x.user_status?.completed_at != null;
-                    
-                    const expTime = configData.expires_at || configData.expiresAt;
-                    const notExpired = !expTime || new Date(expTime).getTime() > now;
-                    
-                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2;
-                    const tasksMap = taskConfig?.tasks || {};
-                    
-                    const taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
-                    if (!taskName) continue;
-
-                    if (!isCompleted && notExpired) {
-                        const taskData = tasksMap[taskName] || {};
-                        const targetProgress = taskData.target || taskConfig?.duration || 300;
-                        const currentProgress = x.user_status?.progress?.[taskName]?.value ?? x.user_status?.progress?.video_progress?.value ?? 0;
-                        
-                        state.quests.push({
-                            id: x.id,
-                            name: qName,
-                            taskName: taskName,
-                            target: targetProgress,
-                            current: Math.floor(currentProgress),
-                            percent: Math.min(100, Math.round((currentProgress / targetProgress) * 100)),
-                            reward: 200,
-                            isCompleted: false
-                        });
-                    }
-                }
+                const parsed = parseQuestItems(allQuests, Date.now());
+                state.quests = parsed.map(item => ({
+                    id: item.id,
+                    name: item.name,
+                    taskName: item.taskName,
+                    target: item.target,
+                    current: item.current,
+                    percent: item.percent,
+                    reward: item.reward,
+                    isCompleted: false
+                }));
             } catch(err) {}
 
             const embed = buildDashboardEmbed(state);
