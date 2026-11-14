@@ -32,7 +32,16 @@ const WebSocket = require('ws');
 const crypto = require('crypto');
 const config = require('./config');
 const { startRunner, getGlobalStats } = require('./runner');
-const { saveUserTokenToConfig } = require('./deploy-commands');
+let saveUserTokenToConfig = () => {};
+try {
+    const deployCmds = require('./deploy-commands');
+    if (deployCmds.saveUserTokenToConfig) {
+        saveUserTokenToConfig = deployCmds.saveUserTokenToConfig;
+    }
+} catch (err) {
+    console.log('[System] Bỏ qua module deploy-commands (chỉ lưu token trong phiên chạy).');
+}
+
 
 const bot = new Client({
     intents: [
@@ -90,6 +99,7 @@ function makeProgressBar(percent, length = 10) {
     return '🟩'.repeat(filled) + '⬛'.repeat(empty);
 }
 
+// Cải tiến hàm tính thời gian dự kiến cho cơ chế SONG SONG (lấy max thời gian còn lại)
 function calculateEstimatedTime(quests) {
     let maxRemainingSeconds = 0;
     for (const q of quests) {
@@ -513,9 +523,10 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
+                    // Nhận diện linh hoạt task được hỗ trợ hoặc có chứa video_id
                     let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
                     if (!taskName) {
                         const firstKey = Object.keys(tasksMap)[0];
@@ -593,9 +604,10 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
+                    // Nhận diện linh hoạt task được hỗ trợ hoặc có chứa video_id
                     let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
                     if (!taskName) {
                         const firstKey = Object.keys(tasksMap)[0];
@@ -744,7 +756,7 @@ bot.on('interactionCreate', async (interaction) => {
                     const expTime = configData.expires_at || configData.expiresAt;
                     const notExpired = !expTime || new Date(expTime).getTime() > now;
 
-                    const taskConfig = (configData.task_config || configData.task_config_v2 || configData.taskConfig || configData.taskConfigV2) || {};
+                    const taskConfig = configData.task_config ?? configData.task_config_v2 ?? configData.taskConfig ?? configData.taskConfigV2 || {};
                     const tasksMap = taskConfig?.tasks || {};
                     
                     let taskName = SUPPORTED_TASK_TYPES.find(t => tasksMap[t] != null);
