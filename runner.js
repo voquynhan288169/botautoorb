@@ -1,4 +1,4 @@
-// runner.js - Parallel Multi-Quest Engine (Cày đồng thời nhiều Quest cùng lúc)
+// runner.js - Parallel Multi-Quest Engine with Auto-DM Notification
 const supportedTasks = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY"];
 
 function getTime() {
@@ -81,7 +81,7 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
         userState.logs.push(`[${getTime()}] 🚀 [Parallel] Kích hoạt chạy đồng thời ${quests.length} nhiệm vụ!`);
         await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
 
-        // Bộ đếm cập nhật giao diện Dashboard tập trung mỗi 5 giây (tránh spam API Discord)
+        // Bộ đếm cập nhật giao diện Dashboard tập trung mỗi 5 giây
         const uiInterval = setInterval(() => {
             if (!userState.isRunning) return;
             dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(true)] }).catch(() => {});
@@ -89,14 +89,12 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
 
         // Hàm xử lý độc lập cho từng Quest (Chạy song song)
         const runSingleQuest = async (quest, idx) => {
-            // Giãn cách khởi động mỗi quest 1.5 giây để tránh đụng Rate Limit khi gọi enroll/progress đồng thời
             await new Promise(resolve => setTimeout(resolve, idx * 1500));
             if (!userState.isRunning) return;
 
             const questObj = userState.quests.find(q => q.id === quest.id);
             if (!questObj) return;
 
-            // Tự động Enroll với payload chuẩn nếu chưa nhận
             if (!quest.userStatus.enrolledAt) {
                 try {
                     await userApi.post(`/quests/${quest.id}/enroll`, {
@@ -200,13 +198,34 @@ async function startRunner(userApi, dashboardMessage, buildEmbed, buildButtons, 
             }
         };
 
-        // Chạy song song tất cả các Quest cùng một lúc
+        // Chạy song song tất cả các Quest
         await Promise.all(quests.map((q, idx) => runSingleQuest(q, idx)));
 
         clearInterval(uiInterval);
         userState.isRunning = false;
         userState.logs.push(`[${getTime()}] 🎉 [System] Đã hoàn tất toàn bộ ${quests.length} nhiệm vụ song song!`);
         await dashboardMessage.edit({ embeds: [buildEmbed(userState)], components: [buildButtons(false)] }).catch(() => {});
+
+        // GỬI TIN NHẮN TRỰC TIẾP (DM) CHO NGƯỜI DÙNG KHI CÀY XONG
+        if (interactionUser) {
+            try {
+                const completedCount = userState.quests.filter(q => q.isCompleted).length;
+                const dmEmbed = {
+                    color: 0x57F287,
+                    title: '🎉 HOÀN TẤT TẤT CẢ NHIỆM VỤ!',
+                    description: `Xin chào **@${userState.username}**,\nTiến trình cày Quest tự động của bạn đã chạy xong thành công!`,
+                    fields: [
+                        { name: '📊 Tổng kết', value: `Đã hoàn thành: **${completedCount}/${quests.length}** nhiệm vụ.`, inline: false },
+                        { name: '💎 Tổng Orbs nhận được', value: `\`+${userState.totalOrbs}\` Orbs`, inline: false }
+                    ],
+                    timestamp: new Date().toISOString(),
+                    footer: { text: 'Discord Automation Engine • Auto Quest Pro' }
+                };
+                await interactionUser.send({ embeds: [dmEmbed] });
+            } catch (dmErr) {
+                console.log(`[System] Không thể gửi DM cho người dùng: ${dmErr.message}`);
+            }
+        }
 
     } catch (err) {
         userState.isRunning = false;
