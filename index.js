@@ -166,7 +166,6 @@ function buildDashboardEmbed(state) {
     const timeStr = `${mins}m ${secs < 10 ? '0' + secs : secs}s`;
     const etaStr = state.isRunning ? calculateEstimatedTime(state.quests) : "Đã tạm dừng";
 
-    // Lấy thông tin cờ và tên vùng hiển thị lên UI Dashboard
     const regionInfo = REGIONS_DATA[state.region] || REGIONS_DATA.VN;
     const regionDisplay = `${regionInfo.flag} **${regionInfo.name}** (\`${state.region}\`)`;
 
@@ -251,7 +250,7 @@ async function sendIntroMenu(interaction) {
             `👤 **Thông tin nhà phát triển:**\n` +
             `• Tác giả: **dev.mrs** (Hoạt động độc lập, không thuộc team/tổ chức nào).\n` +
             `• Discord ID: \`1223617384049279057\`\n\n` +
-            `Vui lòng chọn phương thức kết nối tài khoản bên dưới để bắt đầu cày Quest tự động:`
+            `Vui lòng chọn phương thức kết nối tài khoản bên dưới để bắt đầu cày Quest tự động (Hỗ trợ Auto-Enroll đa vùng):`
         )
         .addFields(
             { name: '🔑 Nhập Token', value: 'Nhập trực tiếp User Token của bạn để bắt đầu.', inline: false },
@@ -596,7 +595,7 @@ bot.on('interactionCreate', async (interaction) => {
             }
         }
 
-        // LỆNH /NHANQUEST
+        // LỆNH /NHANQUEST (Tự động quét và nhận toàn bộ Quest khả dụng)
         else if (interaction.commandName === 'nhanquest') {
             const api = createUserApi(userId);
             if (!api) return await sendIntroMenu(interaction);
@@ -639,6 +638,7 @@ bot.on('interactionCreate', async (interaction) => {
                     }
 
                     if (!isCompleted && notExpired) {
+                        // Tự động nhận nhiệm vụ (Auto-Enroll) ở bất kỳ quốc gia nào nếu chưa nhận
                         if (!isEnrolled) {
                             try {
                                 await api.post(`/quests/${x.id}/enroll`, {
