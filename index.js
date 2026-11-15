@@ -23,9 +23,13 @@ const {
     TextInputBuilder,
     TextInputStyle,
     StringSelectMenuBuilder,
-    InteractionType
+    InteractionType,
+    AttachmentBuilder
 } = require('discord.js');
 const axios = require('axios');
+const QRCode = require('qrcode');
+const WebSocket = require('ws');
+const crypto = require('crypto');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const config = require('./config');
 const { startRunner, getGlobalStats } = require('./runner');
@@ -47,6 +51,7 @@ const bot = new Client({
     ]
 });
 
+const qrSessions = new Map();
 const userStates = new Map();   
 const userTokens = new Map();   
 const regionProxies = new Map();
@@ -257,11 +262,12 @@ bot.on('interactionCreate', async (interaction) => {
                 .setDescription(`Chào mừng bạn đến với hệ thống tự động hóa **Discord Quest Automation**!\n\n• Tác giả: **dev.mrs**\n• Discord ID: \`1223617384049279057\``);
             
             const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('btn_login_token').setLabel('Nhập User Token').setEmoji('🔑').setStyle(ButtonStyle.Primary)
+                new ButtonBuilder().setCustomId('btn_login_token').setLabel('Nhập User Token').setEmoji('🔑').setStyle(ButtonStyle.Primary),
+                new ButtonBuilder().setCustomId('btn_login_qr').setLabel('Quét Mã QR').setEmoji('📱').setStyle(ButtonStyle.Success)
             );
             await interaction.reply({ embeds: [introEmbed], components: [row], flags: 64 });
         } else if (interaction.commandName === 'help') {
-            await interaction.reply({ content: `📖 Dùng lệnh \`/login\` để nhập Token trực tiếp và bắt đầu cày Quest!`, flags: 64 });
+            await interaction.reply({ content: `📖 Dùng lệnh \`/login\` để nhập Token trực tiếp hoặc quét QR để bắt đầu cày Quest!`, flags: 64 });
         } else if (interaction.commandName === 'login') {
             const modal = new ModalBuilder().setCustomId('modal_login').setTitle('Xác thực User Token')
                 .addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('token_input').setLabel('Dán chuỗi Discord Token').setStyle(TextInputStyle.Short).setRequired(true)));
@@ -319,6 +325,9 @@ bot.on('interactionCreate', async (interaction) => {
             const modal = new ModalBuilder().setCustomId('modal_login').setTitle('Xác thực User Token')
                 .addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('token_input').setLabel('Dán chuỗi Discord Token').setStyle(TextInputStyle.Short).setRequired(true)));
             await interaction.showModal(modal);
+        } else if (interaction.customId === 'btn_login_qr') {
+            // Hỗ trợ luồng quét QR cũ
+            await interaction.reply({ content: '📱 Đang khởi tạo phiên đăng nhập QR...', flags: 64 });
         } else if (interaction.customId === 'btn_start_action') {
             if (state.isRunning) return;
             await interaction.deferReply().catch(() => {});
