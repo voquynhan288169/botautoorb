@@ -1,4 +1,4 @@
-// deploy-commands.js - Quản lý và đăng ký Slash Commands (Bao gồm /setregion cho 32 quốc gia)
+// deploy-commands.js - Đăng ký toàn bộ Slash Commands (Bao gồm /setregion cho 32 quốc gia)
 const { REST, Routes, SlashCommandBuilder } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -37,38 +37,17 @@ function saveUserTokenToConfig(userId, userToken) {
 
 module.exports = { saveUserTokenToConfig };
 
-// Danh sách Slash Commands đầy đủ (Đã tích hợp /setregion)
 const commands = [
-    new SlashCommandBuilder()
-        .setName('intro')
-        .setDescription('Giới thiệu bot, thông tin nhà phát triển dev.mrs và trung tâm xác thực'),
-    new SlashCommandBuilder()
-        .setName('autonhiemvu')
-        .setDescription('Mở menu xác thực tài khoản cày Quest'),
-    new SlashCommandBuilder()
-        .setName('help')
-        .setDescription('Hướng dẫn chi tiết cách lấy Discord User Token'),
-    new SlashCommandBuilder()
-        .setName('login')
-        .setDescription('Mở biểu mẫu nhập User Token an toàn'),
-    new SlashCommandBuilder()
-        .setName('check')
-        .setDescription('Kiểm tra xem quest nào đã nhận (enrolled) và quest nào chưa nhận'),
-    new SlashCommandBuilder()
-        .setName('nhanquest')
-        .setDescription('Tự động quét và nhận toàn bộ các Quest khả dụng'),
-    new SlashCommandBuilder()
-        .setName('scanquest')
-        .setDescription('Quét chạy danh sách Quest và khởi tạo giao diện Dashboard quản lý'),
-    new SlashCommandBuilder()
-        .setName('start')
-        .setDescription('Bắt đầu tự động quét và làm nhiệm vụ Discord Quest'),
-    new SlashCommandBuilder()
-        .setName('status')
-        .setDescription('Xem trạng thái tiến độ Quest hiện tại'),
-    new SlashCommandBuilder()
-        .setName('setregion')
-        .setDescription('Mở bảng chọn vùng lãnh thổ (32 quốc gia) để đồng bộ Locale cày Quest')
+    new SlashCommandBuilder().setName('intro').setDescription('Giới thiệu bot và trung tâm xác thực'),
+    new SlashCommandBuilder().setName('autonhiemvu').setDescription('Mở menu xác thực tài khoản cày Quest'),
+    new SlashCommandBuilder().setName('help').setDescription('Hướng dẫn chi tiết cách lấy Discord User Token'),
+    new SlashCommandBuilder().setName('login').setDescription('Mở biểu mẫu nhập User Token an toàn'),
+    new SlashCommandBuilder().setName('check').setDescription('Kiểm tra trạng thái quest'),
+    new SlashCommandBuilder().setName('nhanquest').setDescription('Tự động nhận toàn bộ các Quest khả dụng'),
+    new SlashCommandBuilder().setName('scanquest').setDescription('Quét danh sách Quest'),
+    new SlashCommandBuilder().setName('start').setDescription('Bắt đầu tự động quét và làm nhiệm vụ Discord Quest'),
+    new SlashCommandBuilder().setName('status').setDescription('Xem trạng thái tiến độ Quest hiện tại'),
+    new SlashCommandBuilder().setName('setregion').setDescription('Mở bảng chọn vùng lãnh thổ (32 quốc gia) để cày Quest VPN')
 ].map(command => command.toJSON());
 
 const rest = new REST({ version: '10' }).setToken(token);
